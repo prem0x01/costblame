@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/prem0x01/costblame/internal/api"
+	"github.com/prem0x01/costblame/internal/auth"
 	"github.com/prem0x01/costblame/internal/collect"
 	argocdcollect "github.com/prem0x01/costblame/internal/collect/argocd"
 	"github.com/prem0x01/costblame/internal/collect/aws"
@@ -50,6 +51,7 @@ func main() {
 		migrateCmd(),
 		reportCmd(),
 		tuiCmd(),
+		userCmd(),
 	)
 
 	if err := root.Execute(); err != nil {
@@ -171,14 +173,37 @@ func serveCmd() *cobra.Command {
 				return err
 			}
 			if generated {
-				// Shown once so a zero-config install is still locked down. It
+				// Shown once so a zero-config install still has a locked /api. It
 				// changes on every restart; set server.api_token to pin it.
-				slog.Warn("server.api_token not set — generated a temporary token for the web UI and /api. "+
-					"Log in with any username and this password, or send it as a bearer token. "+
+				slog.Warn("server.api_token not set — generated a temporary token for /api scripts. "+
+					"Browsers sign in with a user account instead. "+
 					"Set COSTBLAME_SERVER_API_TOKEN to keep it stable across restarts.",
 					"token", apiToken)
 			}
-			srv := api.New(cfg.Server.Addr(), apiToken, store, webhooks, web.New(store, status))
+
+			// User accounts: browsers sign in with a username and password and
+			// carry a session cookie; the API token above stays valid for /api only.
+			authSvc := auth.NewService(store, auth.Config{
+				SessionTTL:     cfg.Auth.SessionTTL,
+				IdleTimeout:    cfg.Auth.IdleTimeout,
+				BootstrapToken: cfg.Auth.BootstrapToken,
+			})
+			setupToken, err := authSvc.InitBootstrap(ctx)
+			if err != nil {
+				return fmt.Errorf("preparing first-run setup: %w", err)
+			}
+			if setupToken != "" {
+				host := cfg.Server.Host
+				if host == "" || host == "0.0.0.0" || host == "::" {
+					host = "localhost"
+				}
+				slog.Warn("no users exist yet — open /setup-admin and create the first administrator. "+
+					"The page asks for this one-time setup token (valid until an administrator exists).",
+					"url", fmt.Sprintf("http://%s:%d/setup-admin", host, cfg.Server.Port), "setup_token", setupToken)
+			}
+			srv := api.New(cfg.Server.Addr(), apiToken, store, webhooks,
+				web.New(store, status, web.WithAuth(authSvc, cfg.Server.SecureCookies)),
+				api.WithAuth(authSvc, cfg.Server.SecureCookies))
 			slog.Info("costblame started", "addr", cfg.Server.Addr())
 			return srv.Start(ctx)
 		},

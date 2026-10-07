@@ -21,6 +21,9 @@ type Config struct {
 	// Server controls the HTTP listener for the REST API and webhook receiver.
 	Server ServerConfig `mapstructure:"server"`
 
+	// Auth configures user accounts and sessions for the web UI.
+	Auth AuthConfig `mapstructure:"auth"`
+
 	// Database selects the storage backend.
 	Database DatabaseConfig `mapstructure:"database"`
 
@@ -49,6 +52,25 @@ type ServerConfig struct {
 	// generates a random token for the run and logs it. Webhook receivers are
 	// not covered — they verify their own signatures.
 	APIToken string `mapstructure:"api_token"`
+	// SecureCookies marks the session cookie Secure even when the request
+	// arrived over plain HTTP, which is what a TLS-terminating reverse proxy
+	// looks like to costblame. A request that arrives over TLS is always marked
+	// Secure. Leave it off for plain-HTTP use (localhost): browsers will not
+	// send a Secure cookie back over HTTP, so login would silently loop.
+	SecureCookies bool `mapstructure:"secure_cookies"`
+}
+
+// AuthConfig tunes user accounts and sessions for the web UI.
+type AuthConfig struct {
+	// SessionTTL is the absolute lifetime of a login (default 168h, 7 days).
+	SessionTTL time.Duration `mapstructure:"session_ttl"`
+	// IdleTimeout ends a session that has not been used for this long (default 12h).
+	IdleTimeout time.Duration `mapstructure:"idle_timeout"`
+	// BootstrapToken is the one-time token that authorises creating the first
+	// administrator at /setup-admin. Empty means a random one is generated at
+	// every start and printed in the log while no user exists. Set it for
+	// headless installs where the log is not readable.
+	BootstrapToken string `mapstructure:"bootstrap_token"`
 }
 
 func (s ServerConfig) Addr() string {
@@ -230,6 +252,10 @@ func Load(cfgFile string) (*Config, error) {
 	v.SetDefault("server.host", "0.0.0.0")
 	v.SetDefault("server.port", 8080)
 	v.SetDefault("server.api_token", "")
+	v.SetDefault("server.secure_cookies", false)
+	v.SetDefault("auth.session_ttl", "168h")
+	v.SetDefault("auth.idle_timeout", "12h")
+	v.SetDefault("auth.bootstrap_token", "")
 	v.SetDefault("database.driver", "sqlite")
 	v.SetDefault("database.dsn", "costblame.db")
 	v.SetDefault("cost.provider", "aws")

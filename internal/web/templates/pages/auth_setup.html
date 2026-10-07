@@ -1,0 +1,25 @@
+{{define "content"}}
+<h1>Create the first administrator</h1>
+<p class="muted">No users exist yet. Enter the setup token printed in the costblame server log when it started, then choose the administrator account. This page disappears once an administrator exists.</p>
+{{if .Error}}<div class="form-error" role="alert">{{.Error}}</div>{{end}}
+<form method="post" action="/setup-admin" class="stack">
+  <label>Setup token
+    <input type="password" name="setup_token" autocomplete="off" spellcheck="false" required autofocus>
+  </label>
+  <label>Username
+    <input type="text" name="username" value="{{.Username}}" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    <span class="hint">3–64 characters: letters, digits, . _ @ + -</span>
+  </label>
+  <label>Display name <span class="hint">(optional)</span>
+    <input type="text" name="display_name" value="{{.DisplayName}}" autocomplete="name">
+  </label>
+  <label>Password
+    <input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+    <span class="hint">At least 12 characters.</span>
+  </label>
+  <label>Confirm password
+    <input type="password" name="confirm" autocomplete="new-password" minlength="12" maxlength="128" required>
+  </label>
+  <button type="submit" class="btn-primary">Create administrator</button>
+</form>
+{{end}}

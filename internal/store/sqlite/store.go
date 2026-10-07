@@ -676,6 +676,7 @@ func scanDeployEvents(rows *sql.Rows) ([]models.DeployEvent, error) {
 const blameEdgeSelectJoined = `
 	SELECT be.id, be.cost_snapshot_id, be.deploy_event_id, be.confidence_score,
 	       be.confidence_factors, be.narrative, be.status, be.created_at,
+	       be.reviewed_by, be.reviewed_at,
 	       cs.collected_at, cs.period_start, cs.period_end, cs.source, cs.service,
 	       cs.region, cs.tags, cs.amount_usd, cs.prev_amount_usd, cs.delta_usd,
 	       cs.delta_pct, cs.is_anomaly, cs.anomaly_score, cs.granularity,
@@ -691,6 +692,7 @@ func scanBlameEdgesWithJoins(rows *sql.Rows) ([]models.BlameEdge, error) {
 	for rows.Next() {
 		var e models.BlameEdge
 		var id, snapshotID, deployID, factorsJSON, status string
+		var reviewedAt sql.NullTime
 
 		var snap models.CostSnapshot
 		var snapGran, snapTagsJSON string
@@ -703,6 +705,7 @@ func scanBlameEdgesWithJoins(rows *sql.Rows) ([]models.BlameEdge, error) {
 		if err := rows.Scan(
 			&id, &snapshotID, &deployID, &e.ConfidenceScore,
 			&factorsJSON, &e.Narrative, &status, &e.CreatedAt,
+			&e.ReviewedBy, &reviewedAt,
 			&snap.CollectedAt, &snap.PeriodStart, &snap.PeriodEnd, &snap.Source, &snap.Service,
 			&snap.Region, &snapTagsJSON, &snap.AmountUSD, &snap.PrevAmountUSD, &snap.DeltaUSD,
 			&snap.DeltaPct, &snapIsAnomaly, &snap.AnomalyScore, &snapGran,
@@ -717,6 +720,10 @@ func scanBlameEdgesWithJoins(rows *sql.Rows) ([]models.BlameEdge, error) {
 		e.CostSnapshotID, _ = uuid.Parse(snapshotID)
 		e.DeployEventID, _ = uuid.Parse(deployID)
 		e.Status = models.BlameStatus(status)
+		if reviewedAt.Valid {
+			t := reviewedAt.Time
+			e.ReviewedAt = &t
+		}
 		_ = json.Unmarshal([]byte(factorsJSON), &e.ConfidenceFactors)
 
 		snap.ID = e.CostSnapshotID

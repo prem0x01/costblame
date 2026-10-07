@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"strings"
+	"time"
 )
 
 //go:embed templates static
@@ -21,6 +23,19 @@ var funcMap = template.FuncMap{
 	"signedPct": func(f float64) string { return fmt.Sprintf("%+.1f%%", f) },
 	"money":     func(f float64) string { return fmt.Sprintf("$%.2f", f) },
 	"sparkline": sparkline,
+	// when formats a time for display; the zero value and nil show a dash.
+	"when": func(t time.Time) string {
+		if t.IsZero() {
+			return "—"
+		}
+		return t.UTC().Format("Jan 2 15:04 UTC")
+	},
+	"whenPtr": func(t *time.Time) string {
+		if t == nil || t.IsZero() {
+			return "never"
+		}
+		return t.UTC().Format("Jan 2 15:04 UTC")
+	},
 	// shortSHA shortens a commit SHA for display.
 	"shortSHA": func(sha string) string {
 		if len(sha) > 7 {
@@ -45,8 +60,12 @@ func loadTemplates() (*templateSet, error) {
 
 	ts := &templateSet{pages: make(map[string]*template.Template, len(pageFiles))}
 	for _, pf := range pageFiles {
+		layout := "templates/layout.html"
+		if strings.HasPrefix(filepath.Base(pf), "auth_") {
+			layout = "templates/auth_layout.html" // no sidebar: the user is not signed in yet
+		}
 		t, err := template.New(filepath.Base(pf)).Funcs(funcMap).ParseFS(
-			assets, "templates/layout.html", "templates/partials/*.html", pf,
+			assets, layout, "templates/partials/*.html", pf,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("parsing page %s: %w", pf, err)
@@ -63,6 +82,15 @@ func loadTemplates() (*templateSet, error) {
 	return ts, nil
 }
 
+// renderPageStatus is renderPage with an explicit HTTP status, used to re-show a
+// form with an error (401, 429, 400) instead of a plain 200.
+func (ts *templateSet) renderPageStatus(w http.ResponseWriter, status int, pageName string, data any) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8") // before WriteHeader, or it is sniffed
+	w.WriteHeader(status)
+	ts.renderPage(w, pageName, data)
+}
+
 // renderPage renders pageName (e.g. "dashboard.html") through layout.html.
 func (ts *templateSet) renderPage(w http.ResponseWriter, pageName string, data any) {
 	t, ok := ts.pages[pageName]
@@ -71,7 +99,11 @@ func (ts *templateSet) renderPage(w http.ResponseWriter, pageName string, data a
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := t.ExecuteTemplate(w, "layout.html", data); err != nil {
+	layout := "layout.html"
+	if strings.HasPrefix(pageName, "auth_") {
+		layout = "auth_layout.html"
+	}
+	if err := t.ExecuteTemplate(w, layout, data); err != nil {
 		slog.Error("web: render page", "page", pageName, "err", err)
 	}
 }
