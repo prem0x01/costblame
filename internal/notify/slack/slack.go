@@ -91,3 +91,18 @@ func (n *Notifier) Send(ctx context.Context, graph models.BlameGraph) error {
 
 	return nil
 }
+
+// Test checks the token and posts a short message to the channel, so a person
+// setting this up sees right away that alerts will arrive. Errors carry Slack's
+// own code (for example "not_in_channel").
+func (n *Notifier) Test(ctx context.Context) error {
+	if _, err := n.client.AuthTestContext(ctx); err != nil {
+		return fmt.Errorf("slack: checking token: %w", err)
+	}
+	_, _, err := n.client.PostMessageContext(ctx, n.channel,
+		slackapi.MsgOptionText(":white_check_mark: costblame is connected. Cost-spike alerts will appear here.", false))
+	if err != nil {
+		return fmt.Errorf("slack: posting test message: %w", err)
+	}
+	return nil
+}

@@ -1,0 +1,208 @@
+package live
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/prem0x01/costblame/internal/config"
+	"github.com/prem0x01/costblame/internal/correlate"
+	"github.com/prem0x01/costblame/pkg/models"
+)
+
+// CostStatus is how the cloud-bill connection is doing.
+type CostStatus struct {
+	Provider    string
+	LastAttempt time.Time
+	LastSuccess time.Time
+	// LastError is a plain-language reason the last attempt failed; empty if it worked.
+	LastError string
+	Snapshots int
+}
+
+// Connected is true once a collection has succeeded and the latest one did not fail.
+func (c CostStatus) Connected() bool { return !c.LastSuccess.IsZero() && c.LastError == "" }
+
+// SourceStatus is one deploy source.
+type SourceStatus struct {
+	Name         string
+	Enabled      bool
+	HasDelivery  bool
+	LastDelivery time.Time
+	Warnings     []string
+}
+
+// Connected is true once a verified delivery has arrived.
+func (s SourceStatus) Connected() bool { return s.Enabled && s.HasDelivery }
+
+// Status is everything the setup pages and the dashboard need.
+type Status struct {
+	Cost            CostStatus
+	Sources         []SourceStatus
+	Narrative       string // "template" or the LLM provider
+	SlackConfigured bool
+	Problems        map[string]string   // section -> why it could not start
+	Unreadable      map[string][]string // section -> secrets that must be entered again
+}
+
+// CostStatus returns the current cloud-bill status.
+func (m *Manager) CostStatus() CostStatus {
+	m.stMu.RLock()
+	defer m.stMu.RUnlock()
+	return m.cost
+}
+
+// AnySourceConnected is true when at least one deploy source has received a
+// verified delivery.
+func (s Status) AnySourceConnected() bool {
+	for _, src := range s.Sources {
+		if src.Connected() {
+			return true
+		}
+	}
+	return false
+}
+
+// Source returns the named source's status.
+func (s Status) Source(name string) SourceStatus {
+	for _, src := range s.Sources {
+		if src.Name == name {
+			return src
+		}
+	}
+	return SourceStatus{Name: name}
+}
+
+// RequiredDone counts the finished required steps (cloud bill, deploys); 2 is all.
+func (s Status) RequiredDone() int {
+	n := 0
+	if s.Cost.Connected() {
+		n++
+	}
+	if s.AnySourceConnected() {
+		n++
+	}
+	return n
+}
+
+// Complete is true when both required steps are done.
+func (s Status) Complete() bool { return s.RequiredDone() == 2 }
+
+// Status gathers the current state.
+func (m *Manager) Status(ctx context.Context) Status {
+	m.mu.Lock()
+	cur := m.cur
+	m.mu.Unlock()
+
+	m.stMu.RLock()
+	st := Status{Cost: m.cost, Narrative: m.narrative, SlackConfigured: m.slackOn,
+		Problems: m.problems, Unreadable: m.unreadable}
+	m.stMu.RUnlock()
+
+	enabled := (*m.hooks.Load())
+	for _, name := range SourceNames {
+		s := SourceStatus{Name: name}
+		if _, ok := enabled[name]; ok {
+			s.Enabled = true
+			if t, ok, err := m.store.LastDelivery(ctx, name); err == nil && ok {
+				s.HasDelivery, s.LastDelivery = true, t
+			}
+			if cur != nil {
+				s.Warnings = sourceHints(name, cur.Sources, m.sm)
+			}
+		}
+		st.Sources = append(st.Sources, s)
+	}
+	return st
+}
+
+// Locked reports whether the config file or environment set a section, which
+// makes it read-only in the UI.
+func (m *Manager) Locked(section string) bool { return m.base.External[section] }
+
+// FriendlyCostError turns an AWS SDK error into something a person can act on.
+func FriendlyCostError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	has := func(subs ...string) bool {
+		for _, s := range subs {
+			if strings.Contains(msg, s) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("failed to refresh cached credentials", "NoCredentialProviders", "no EC2 IMDS role", "context deadline exceeded", "get credentials"):
+		return "costblame can't find AWS credentials on this server. Enter an access key below, or run costblame with an AWS role."
+	case has("InvalidClientTokenId", "SignatureDoesNotMatch", "UnrecognizedClientException"):
+		return "AWS rejected this access key. Check that the key ID and secret are correct and the key is active."
+	case has("ExpiredToken"):
+		return "These AWS credentials have expired. Use a long-lived access key or a role."
+	case has("AccessDenied", "not authorized"):
+		return "The credentials work but are not allowed to read costs. Allow the ce:GetCostAndUsage action for this user or role."
+	case has("OptInRequired", "DataUnavailable", "not enabled", "has not been enabled"):
+		return "Cost Explorer isn't turned on for this AWS account. Enable it in the Billing console; it can take up to 24 hours to start."
+	}
+	if len(msg) > 300 {
+		msg = msg[:300] + "…"
+	}
+	return "AWS returned an error: " + msg
+}
+
+// SampleEdge is a made-up blame used to preview narratives and alerts.
+func SampleEdge() models.BlameEdge {
+	now := time.Now().UTC()
+	return models.BlameEdge{
+		ConfidenceScore: 0.82,
+		CostSnapshot: &models.CostSnapshot{Service: "AWS Lambda", PeriodStart: now.Add(-24 * time.Hour), PeriodEnd: now,
+			AmountUSD: 184.20, PrevAmountUSD: 61.40, DeltaPct: 200, AnomalyScore: 6.2},
+		DeployEvent: &models.DeployEvent{PRNumber: 1423, PRTitle: "Raise the worker memory limit", PRAuthor: "sample-dev",
+			PRTeam: "platform", OccurredAt: now.Add(-26 * time.Hour), Environment: "production",
+			ChangedFiles: []string{"services/worker/handler.go"}},
+	}
+}
+
+// PreviewNarrative writes a narrative for a sample blame with whatever generator
+// is active, so a person sees exactly what their alerts will read like.
+func (m *Manager) PreviewNarrative(ctx context.Context) (text, mode string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	text, err = m.gen.Generate(ctx, SampleEdge())
+	m.stMu.RLock()
+	mode = m.narrative
+	m.stMu.RUnlock()
+	return text, mode, err
+}
+
+// TestSlack sends a test message with the configured token and channel.
+func (m *Manager) TestSlack(ctx context.Context) error {
+	m.mu.Lock()
+	cur := m.cur
+	m.mu.Unlock()
+	if cur == nil || cur.Notify.Slack.BotToken == "" {
+		return errNoSlack
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	return m.slackTest(ctx, cur.Notify.Slack)
+}
+
+// sourceHints explain, in plain language, when a connected source cannot yet
+// lead to an alert. Without a service match a deploy scores at most 0.625, under
+// the 0.65 alert threshold, so such a source would store candidates but never
+// alert; better to say so than to look broken later. (serviceSignalWarnings is
+// the same check worded for the log.)
+func sourceHints(name string, cfg config.SourcesConfig, sm *correlate.ServiceMap) []string {
+	switch {
+	case name == "github" && cfg.GitHub.Token == "" && !sm.HasRepoRules():
+		return []string{"Add a GitHub access token (under \"Optional\" below). Without one costblame can't see which files a deploy changed, so it can't tell which service it affected and won't alert on it."}
+	case name == "gitlab" && cfg.GitLab.Token == "" && !sm.HasRepoRules():
+		return []string{"Add a GitLab access token with read_api scope (under \"Optional\" below). Without one costblame can't see which files a deploy changed, so it can't tell which service it affected and won't alert on it."}
+	case name == "argocd" && !sm.HasRepoRules():
+		return []string{"ArgoCD events don't say which files changed, so costblame needs to be told which service each application belongs to. Add a correlation.service_map entry in the config file; until then these deploys are listed as candidates but won't trigger alerts."}
+	}
+	return nil
+}

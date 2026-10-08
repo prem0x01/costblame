@@ -70,18 +70,20 @@ type AuditEvent struct {
 
 // Audit actions.
 const (
-	ActionLogin          = "login"
-	ActionLoginFailed    = "login_failed"
-	ActionLoginThrottled = "login_throttled"
-	ActionLogout         = "logout"
-	ActionBootstrap      = "bootstrap_admin"
-	ActionUserCreated    = "user_created"
-	ActionUserUpdated    = "user_updated"
-	ActionPasswordChange = "password_changed"
-	ActionPasswordReset  = "password_reset"
-	ActionSessionRevoked = "session_revoked"
-	ActionBlameConfirm   = "blame_confirmed"
-	ActionBlameDismiss   = "blame_dismissed"
+	ActionLogin             = "login"
+	ActionLoginFailed       = "login_failed"
+	ActionLoginThrottled    = "login_throttled"
+	ActionLogout            = "logout"
+	ActionBootstrap         = "bootstrap_admin"
+	ActionUserCreated       = "user_created"
+	ActionUserUpdated       = "user_updated"
+	ActionPasswordChange    = "password_changed"
+	ActionPasswordReset     = "password_reset"
+	ActionSessionRevoked    = "session_revoked"
+	ActionSetupSaved        = "setup_saved"
+	ActionSetupDisconnected = "setup_disconnected"
+	ActionBlameConfirm      = "blame_confirmed"
+	ActionBlameDismiss      = "blame_dismissed"
 )
 
 // APITokenActor names requests authenticated with server.api_token in the audit

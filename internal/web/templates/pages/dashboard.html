@@ -8,6 +8,16 @@
     <p class="page-subtitle">costblame watches your cloud bill for spikes and traces each one back to the deploy that caused it.</p>
   </div>
 
+  {{with .Banner}}
+  <div class="setup-banner">
+    <div>
+      <strong>Finish setup — {{.Done}} of {{.Total}} done</strong>
+      <span class="muted">{{if .CanEdit}}Next: {{.Label}}.{{else}}An administrator needs to finish setting up costblame.{{end}}</span>
+    </div>
+    <a class="btn btn-solid" href="{{.URL}}">{{if .CanEdit}}Continue{{else}}See status{{end}} &rarr;</a>
+  </div>
+  {{end}}
+
   <div class="cards">
     <a class="card card-link" href="/anomalies?state=candidates">
       <div class="value" data-countup="{{.Candidates}}">0</div>

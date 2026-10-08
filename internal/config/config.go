@@ -42,6 +42,58 @@ type Config struct {
 
 	// Correlation controls the engine's scoring behaviour.
 	Correlation CorrelationConfig `mapstructure:"correlation"`
+
+	// External records which UI-manageable sections were set by the config file
+	// or the environment (see the Sec* constants). Those sections are locked in
+	// the setup UI, so a value can never come from two places at once.
+	External map[string]bool `mapstructure:"-"`
+}
+
+// The sections of the setup UI. Each maps to a group of config keys; if any key
+// of a section comes from the config file or the environment, the whole section
+// is "set by config" and read-only in the UI.
+const (
+	SecAWS    = "aws"
+	SecGitHub = "github"
+	SecGitLab = "gitlab"
+	SecArgoCD = "argocd"
+	SecLLM    = "llm"
+	SecSlack  = "slack"
+)
+
+// sectionKeys lists, per section, the config keys and the conventional
+// environment variables that count as "set by config".
+var sectionKeys = map[string]struct {
+	keys []string
+	envs []string
+}{
+	SecAWS:    {keys: []string{"cost.provider", "cost.aws.region", "cost.aws.granularity"}},
+	SecGitHub: {keys: []string{"sources.github.webhook_secret", "sources.github.token", "sources.github.deploy_workflows"}, envs: []string{"GITHUB_WEBHOOK_SECRET", "GITHUB_TOKEN"}},
+	SecGitLab: {keys: []string{"sources.gitlab.webhook_secret", "sources.gitlab.token", "sources.gitlab.base_url"}, envs: []string{"GITLAB_WEBHOOK_SECRET", "GITLAB_TOKEN"}},
+	SecArgoCD: {keys: []string{"sources.argocd.enabled", "sources.argocd.token"}, envs: []string{"ARGOCD_WEBHOOK_TOKEN"}},
+	SecLLM: {keys: []string{"llm.provider", "llm.api_key", "llm.model", "llm.base_url"},
+		envs: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OLLAMA_HOST"}},
+	SecSlack: {keys: []string{"notify.slack.bot_token", "notify.slack.channel", "notify.slack.min_confidence"}, envs: []string{"SLACK_BOT_TOKEN", "SLACK_CHANNEL"}},
+}
+
+// externalSections works out which sections the file or environment set.
+// viper's IsSet cannot be used: it is true for keys that only have a default.
+func externalSections(v *viper.Viper) map[string]bool {
+	out := make(map[string]bool, len(sectionKeys))
+	for sec, spec := range sectionKeys {
+		for _, key := range spec.keys {
+			envName := "COSTBLAME_" + strings.ToUpper(strings.NewReplacer(".", "_").Replace(key))
+			if v.InConfig(key) || os.Getenv(envName) != "" {
+				out[sec] = true
+			}
+		}
+		for _, env := range spec.envs {
+			if os.Getenv(env) != "" {
+				out[sec] = true
+			}
+		}
+	}
+	return out
 }
 
 type ServerConfig struct {
@@ -116,6 +168,12 @@ type AWSCostConfig struct {
 	// per role per poll while an anomaly exists. The tags must be activated as
 	// cost allocation tags in the Billing console. YAML only; empty disables it.
 	TagKeys map[string]string `mapstructure:"tag_keys"`
+
+	// AccessKeyID and SecretAccessKey are entered in the setup UI (stored
+	// encrypted) for servers with no AWS credentials of their own. They are not
+	// read from the config file: there, use the standard AWS credential chain.
+	AccessKeyID     string `mapstructure:"-"`
+	SecretAccessKey string `mapstructure:"-"`
 }
 
 // SourcesConfig configures deploy event sources. Each filled-in sub-section
@@ -318,6 +376,7 @@ func Load(cfgFile string) (*Config, error) {
 	}
 
 	applyEnvFallbacks(&cfg)
+	cfg.External = externalSections(v)
 
 	return &cfg, nil
 }

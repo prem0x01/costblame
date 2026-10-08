@@ -1,0 +1,97 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Set up costblame</h1>
+  <p class="page-subtitle">Two connections and you're done: your cloud bill, then where you deploy.</p>
+</div>
+{{template "setup_stepper" .}}
+
+<section class="card step-card">
+  <h2>2. Connect where you deploy</h2>
+  <p class="muted">When a cost spike happens, costblame looks for what was deployed just before it. Connect at least one of these; each one sends costblame an event when something ships.</p>
+  {{if .Notice}}<div class="form-ok" role="status">{{.Notice}}</div>{{end}}
+  {{if .Error}}<div class="form-error" role="alert">{{.Error}}</div>{{end}}
+
+  {{range .Cards}}
+  <details class="source" id="src-{{.Name}}" {{if .Open}}open{{end}}>
+    <summary>
+      <span class="source-title">{{.Title}}</span>
+      {{if .Status.Connected}}<span class="pill pill-done">Connected</span>
+      {{else if .Status.Enabled}}<span class="pill pill-pending">Waiting for first event</span>
+      {{else}}<span class="pill pill-neutral">Not connected</span>{{end}}
+    </summary>
+
+    {{if .Locked}}
+      <p class="muted">This source is set by your config file or environment, so it can't be changed here.
+      {{if .Status.Enabled}}{{template "setup_source_status.html" (dict "Source" .Status)}}{{end}}</p>
+    {{else if not .Status.Enabled}}
+      {{if $.CanEdit}}
+      <form method="post" action="/admin/setup/deploys/{{.Name}}/connect" hx-boost="false">
+        <p>costblame will create a secret for you and show you exactly what to paste into {{.Title}}.</p>
+        <button type="submit" class="btn-primary">Connect {{.Title}}</button>
+      </form>
+      {{else}}<p class="muted">Ask an administrator to connect this.</p>{{end}}
+    {{else}}
+      {{if .Problem}}<div class="form-error" role="alert">{{.Problem}}</div>{{end}}
+      {{if .URLWarning}}<div class="form-warn" role="note">{{.URLWarning}}</div>{{end}}
+
+      <ol class="instructions">
+      {{if eq .Name "github"}}
+        <li>In GitHub, open your repository (or organization) → <strong>Settings → Webhooks → Add webhook</strong>.</li>
+        <li>Payload URL: <span class="copyrow"><input readonly id="url-{{.Name}}" value="{{.WebhookURL}}"><button type="button" class="btn" data-copy="#url-{{.Name}}">Copy</button></span></li>
+        <li>Content type: <code>application/json</code>. Secret: <span class="copyrow"><input readonly id="sec-{{.Name}}" value="{{.Secret}}"><button type="button" class="btn" data-copy="#sec-{{.Name}}">Copy</button></span></li>
+        <li>Choose <strong>Let me select individual events</strong> and tick <strong>Workflow runs</strong> (add <strong>Deployment statuses</strong> if you use GitHub Deployments). Then <strong>Add webhook</strong>.</li>
+      {{else if eq .Name "gitlab"}}
+        <li>In GitLab, open your project → <strong>Settings → Webhooks → Add new webhook</strong>.</li>
+        <li>URL: <span class="copyrow"><input readonly id="url-{{.Name}}" value="{{.WebhookURL}}"><button type="button" class="btn" data-copy="#url-{{.Name}}">Copy</button></span></li>
+        <li>Secret token: <span class="copyrow"><input readonly id="sec-{{.Name}}" value="{{.Secret}}"><button type="button" class="btn" data-copy="#sec-{{.Name}}">Copy</button></span></li>
+        <li>Tick <strong>Pipeline events</strong>, then <strong>Add webhook</strong> and use <strong>Test → Pipeline events</strong> to send a first event.</li>
+      {{else}}
+        <li>In ArgoCD's notifications config, add a webhook service that posts to: <span class="copyrow"><input readonly id="url-{{.Name}}" value="{{.WebhookURL}}"><button type="button" class="btn" data-copy="#url-{{.Name}}">Copy</button></span></li>
+        <li>Send this token as the header <code>Authorization: Bearer …</code>: <span class="copyrow"><input readonly id="sec-{{.Name}}" value="{{.Secret}}"><button type="button" class="btn" data-copy="#sec-{{.Name}}">Copy</button></span></li>
+        <li>Subscribe your applications to a sync-succeeded trigger. The status below turns green when the first event arrives.</li>
+      {{end}}
+      </ol>
+
+      {{template "setup_source_status.html" (dict "Source" .Status)}}
+
+      {{range .Warnings}}<div class="form-warn" role="note">{{.}}</div>{{end}}
+
+      {{if $.CanEdit}}
+      {{if or (eq .Name "github") (eq .Name "gitlab")}}
+      <details class="more">
+        <summary>Optional: add details to each deploy</summary>
+        <form method="post" action="/admin/setup/deploys/{{.Name}}/options" class="stack narrow" hx-boost="false">
+          <label>{{if eq .Name "github"}}GitHub{{else}}GitLab{{end}} access token
+            <input type="password" name="token" autocomplete="new-password" placeholder="{{if .View.SecretSet.token}}•••• saved — leave blank to keep{{end}}">
+            <span class="hint">{{if eq .Name "github"}}Lets costblame read the pull request and changed files, so it can tell which service a deploy touched. Without it deploys can't match a spiking service well enough to alert.{{else}}A token with read_api scope, so costblame can read the changed files.{{end}}</span>
+          </label>
+          {{if eq .Name "github"}}
+          <label>Which workflows are deploys? <span class="hint">(comma-separated, optional)</span>
+            <input type="text" name="deploy_workflows" value="{{.Workflows}}" placeholder="Deploy, release.yml">
+            <span class="hint">Leave empty to count every successful run on main. Naming your deploy workflows gives accurate deploy times.</span>
+          </label>
+          {{else}}
+          <label>GitLab address <span class="hint">(self-managed only)</span>
+            <input type="text" name="base_url" value="{{.BaseURL}}" placeholder="https://gitlab.example.com">
+          </label>
+          {{end}}
+          <button type="submit" class="btn">Save details</button>
+        </form>
+      </details>
+      {{end}}
+      <div class="actions">
+        <form method="post" action="/admin/setup/deploys/{{.Name}}/regenerate" hx-boost="false"><button class="btn" type="submit">New secret</button></form>
+        <form method="post" action="/admin/setup/deploys/{{.Name}}/disconnect" hx-boost="false"><button class="btn-link" type="submit">Disconnect</button></form>
+      </div>
+      {{end}}
+    {{end}}
+  </details>
+  {{end}}
+
+  <div class="step-foot">
+    <a class="btn-link" href="/setup/cost">&larr; Back</a>
+    {{if .Live.AnySourceConnected}}<a class="btn-primary btn-link-solid" href="/setup/extras">Next: alerts &amp; AI &rarr;</a>
+    {{else}}<span class="muted">Next unlocks when the first event arrives.</span>{{end}}
+  </div>
+</section>
+{{end}}

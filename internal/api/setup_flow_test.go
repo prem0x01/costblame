@@ -1,0 +1,418 @@
+package api_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/prem0x01/costblame/internal/api"
+	"github.com/prem0x01/costblame/internal/auth"
+	"github.com/prem0x01/costblame/internal/collect"
+	"github.com/prem0x01/costblame/internal/config"
+	"github.com/prem0x01/costblame/internal/live"
+	"github.com/prem0x01/costblame/internal/settings"
+	"github.com/prem0x01/costblame/internal/store/sqlite"
+	"github.com/prem0x01/costblame/internal/web"
+	"github.com/prem0x01/costblame/pkg/models"
+)
+
+type okCost struct{ err *atomic.Pointer[error] }
+
+func (okCost) Name() string { return "aws" }
+func (c okCost) Collect(context.Context, time.Time, time.Time) ([]models.CostSnapshot, error) {
+	if e := c.err.Load(); e != nil && *e != nil {
+		return nil, *e
+	}
+	return nil, nil
+}
+
+type setupStack struct {
+	*stack
+	mgr     *live.Manager
+	set     *settings.Service
+	costErr *atomic.Pointer[error]
+}
+
+func newSetupStack(t *testing.T, base *config.Config) *setupStack {
+	t.Helper()
+	f, _ := os.CreateTemp("", "costblame-setup-*.db")
+	f.Close()
+	t.Cleanup(func() { os.Remove(f.Name()) })
+	store, err := sqlite.New(f.Name())
+	must(t, err)
+	must(t, store.Migrate(context.Background()))
+	box, _ := settings.LoadBox("")
+	set := settings.NewService(store, box)
+	svc := auth.NewService(store, auth.Config{BootstrapToken: setupToken})
+	_, err = svc.InitBootstrap(context.Background())
+	must(t, err)
+
+	if base == nil {
+		base = &config.Config{}
+	}
+	base.Cost.PollInterval = time.Hour
+	mgr, err := live.New(base, store, set)
+	must(t, err)
+	costErr := &atomic.Pointer[error]{}
+	mgr.SetCostSourceFactory(func(context.Context, config.CostConfig) (collect.CostSource, error) {
+		return okCost{err: costErr}, nil
+	})
+	mgr.SetVerifyInterval(50 * time.Millisecond)
+	// A fresh install with no AWS access: the first collection fails.
+	e := errors.New("get credentials: failed to refresh cached credentials, no EC2 IMDS role found")
+	costErr.Store(&e)
+	mgr.SetSlackTester(func(context.Context, config.SlackConfig) error { return nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	must(t, mgr.Start(ctx))
+
+	ui := web.New(store, web.SystemStatus{}, web.WithAuth(svc, false), web.WithSetup(mgr, set))
+	s := api.New("", apiToken, store, nil, ui, api.WithAuth(svc, false), api.WithWebhooks(mgr.Webhooks()))
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+	return &setupStack{stack: &stack{t: t, srv: srv, store: store, svc: svc}, mgr: mgr, set: set, costErr: costErr}
+}
+
+func (s *setupStack) fail(msg string) {
+	e := errors.New(msg)
+	s.costErr.Store(&e)
+}
+
+func (s *setupStack) saveAWS(admin *http.Client) (*http.Response, string) {
+	return s.do(admin, "POST", "/admin/setup/cost", url.Values{"mode": {"server"}, "region": {"eu-west-1"}, "granularity": {"DAILY"}}, nil)
+}
+
+// post sends a raw, unauthenticated-by-cookie webhook request.
+func (s *setupStack) webhook(source, event, secret string, body []byte) int {
+	req, _ := http.NewRequest("POST", s.srv.URL+"/webhooks/"+source, bytes.NewReader(body))
+	if secret != "" {
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write(body)
+		req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
+	req.Header.Set("X-GitHub-Event", event)
+	resp, err := http.DefaultClient.Do(req)
+	must(s.t, err)
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+var secretRE = regexp.MustCompile(`id="sec-github" value="([0-9a-f]+)"`)
+
+func (s *setupStack) githubSecret(admin *http.Client) string {
+	_, body := s.do(admin, "GET", "/setup/deploys?open=github", nil, nil)
+	m := secretRE.FindStringSubmatch(body)
+	if m == nil {
+		s.t.Fatalf("no webhook secret on the page:\n%s", body)
+	}
+	return m[1]
+}
+
+func TestSetup_FreshAdminLandsOnStepOne(t *testing.T) {
+	s := newSetupStack(t, nil)
+	c := s.client()
+	resp, _ := s.do(c, "POST", "/setup-admin", url.Values{"setup_token": {setupToken}, "username": {"admin"},
+		"password": {adminPass}, "confirm": {adminPass}}, nil)
+	if loc := resp.Header.Get("Location"); resp.StatusCode != 303 || loc != "/setup" {
+		t.Fatalf("after creating the admin: %d -> %q, want 303 -> /setup", resp.StatusCode, loc)
+	}
+	resp, _ = s.do(c, "GET", "/setup", nil, nil)
+	if loc := resp.Header.Get("Location"); loc != "/setup/cost" {
+		t.Errorf("/setup -> %q, want /setup/cost", loc)
+	}
+	resp, body := s.do(c, "GET", "/setup/cost", nil, nil)
+	wantStatus(t, "step 1", resp, 200)
+	for _, want := range []string{"Connect your cloud bill", "Save &amp; test connection", `action="/admin/setup/cost"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("step 1 is missing %q", want)
+		}
+	}
+	if strings.Contains(body, `href="/setup/deploys">Next`) {
+		t.Error("the Next link is offered before the connection works")
+	}
+}
+
+func TestSetup_TheWholeJourney(t *testing.T) {
+	s := newSetupStack(t, nil)
+	admin := s.setup()
+
+	// Dashboard shows where we are instead of redirecting.
+	resp, body := s.do(admin, "GET", "/", nil, nil)
+	wantStatus(t, "dashboard", resp, 200)
+	if !strings.Contains(body, "0 of 2 done") || !strings.Contains(body, "Connect your cloud bill") {
+		t.Error("the dashboard banner does not point at step 1")
+	}
+
+	// Step 1: a failing connection explains itself and blocks Next.
+	s.fail("get credentials: failed to refresh cached credentials, no EC2 IMDS role found")
+	resp, _ = s.saveAWS(admin)
+	wantStatus(t, "save aws", resp, 303)
+	_, body = s.do(admin, "GET", "/setup/cost", nil, nil)
+	if !strings.Contains(body, "can&#39;t find AWS credentials") && !strings.Contains(body, "can't find AWS credentials") {
+		t.Errorf("the failure is not explained in plain language:\n%s", body)
+	}
+	if strings.Contains(body, "Next: connect deploys") {
+		t.Error("Next is offered while the connection is failing")
+	}
+
+	// Fixing it and checking again turns it green.
+	s.costErr.Store(nil)
+	time.Sleep(100 * time.Millisecond) // the check is rate limited (each one is a billed AWS call)
+	s.do(admin, "POST", "/admin/setup/cost/verify", url.Values{}, nil)
+	_, body = s.do(admin, "GET", "/setup/cost", nil, nil)
+	if !strings.Contains(body, "Connected.") || !strings.Contains(body, "Next: connect deploys") {
+		t.Errorf("a working connection is not shown as connected:\n%s", body)
+	}
+	_, body = s.do(admin, "GET", "/", nil, nil)
+	if !strings.Contains(body, "1 of 2 done") || !strings.Contains(body, "Connect where you deploy") {
+		t.Error("the banner did not advance to step 2")
+	}
+	resp, _ = s.do(admin, "GET", "/setup", nil, nil)
+	if loc := resp.Header.Get("Location"); loc != "/setup/deploys" {
+		t.Errorf("/setup -> %q, want /setup/deploys", loc)
+	}
+
+	// Step 2: connecting GitHub shows what to paste, and waits.
+	resp, _ = s.do(admin, "POST", "/admin/setup/deploys/github/connect", url.Values{}, nil)
+	wantStatus(t, "connect github", resp, 303)
+	secret := s.githubSecret(admin)
+	_, body = s.do(admin, "GET", "/setup/deploys?open=github", nil, nil)
+	for _, want := range []string{"/webhooks/github", "Waiting for the first event", "Workflow runs"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the GitHub card is missing %q", want)
+		}
+	}
+	if !strings.Contains(body, "Add a GitHub access token") || strings.Contains(body, "sources.github") || strings.Contains(body, "service_map rule") {
+		t.Error("the GitHub hint is missing or is written for the log instead of for a person")
+	}
+	if !strings.Contains(body, "only works on your own machine") && !strings.Contains(body, "private address") {
+		// httptest listens on 127.0.0.1, so the reachability warning must appear.
+		t.Error("no warning that github.com cannot reach a loopback address")
+	}
+
+	// A forged delivery changes nothing; a signed one connects the source.
+	ping := []byte(`{"zen":"Keep it logically awesome."}`)
+	if got := s.webhook("github", "ping", "not-the-secret", ping); got != 401 {
+		t.Errorf("forged ping answered %d, want 401", got)
+	}
+	if got := s.webhook("github", "ping", "", ping); got != 401 {
+		t.Errorf("unsigned ping answered %d, want 401", got)
+	}
+	resp, body = s.do(admin, "GET", "/setup/deploys/github/status", nil, nil)
+	if !strings.Contains(body, "Waiting") || resp.Header.Get("HX-Refresh") != "" {
+		t.Error("an unverified request made GitHub look connected")
+	}
+	if got := s.webhook("github", "ping", secret, ping); got != 200 {
+		t.Fatalf("signed ping answered %d, want 200", got)
+	}
+	resp, body = s.do(admin, "GET", "/setup/deploys/github/status", nil, nil)
+	if resp.Header.Get("HX-Refresh") != "true" {
+		t.Error("the page is not told to reload when the first event arrives, so Next would stay locked")
+	}
+	if !strings.Contains(body, "Connected.") || strings.Contains(body, "hx-trigger") {
+		t.Errorf("the status did not turn green and stop polling:\n%s", body)
+	}
+
+	// Done.
+	resp, _ = s.do(admin, "GET", "/setup", nil, nil)
+	if loc := resp.Header.Get("Location"); loc != "/setup/done" {
+		t.Errorf("/setup -> %q, want /setup/done", loc)
+	}
+	_, body = s.do(admin, "GET", "/setup/done", nil, nil)
+	if !strings.Contains(body, "You&#39;re all set") && !strings.Contains(body, "You're all set") {
+		t.Error("no completion page")
+	}
+	_, body = s.do(admin, "GET", "/", nil, nil)
+	if strings.Contains(body, "Finish setup") {
+		t.Error("the banner is still shown after setup is complete")
+	}
+}
+
+func TestSetup_ValidationRejectsBadInputAndSavesNothing(t *testing.T) {
+	s := newSetupStack(t, nil)
+	admin := s.setup()
+	for name, form := range map[string]url.Values{
+		"region":   {"mode": {"server"}, "region": {"mars-1"}, "granularity": {"DAILY"}},
+		"gran":     {"mode": {"server"}, "region": {"us-east-1"}, "granularity": {"WEEKLY"}},
+		"no keys":  {"mode": {"keys"}, "region": {"us-east-1"}, "granularity": {"DAILY"}},
+		"bad keys": {"mode": {"keys"}, "region": {"us-east-1"}, "granularity": {"DAILY"}, "access_key_id": {"x"}, "secret_access_key": {"y"}},
+	} {
+		resp, body := s.do(admin, "POST", "/admin/setup/cost", form, nil)
+		if resp.StatusCode != 400 || !strings.Contains(body, "form-error") {
+			t.Errorf("%s: status %d, want 400 with an error message", name, resp.StatusCode)
+		}
+	}
+	if _, found, _ := s.store.GetSettings(context.Background(), config.SecAWS); found {
+		t.Error("invalid input was saved")
+	}
+	resp, _ := s.do(admin, "POST", "/admin/setup/deploys/bitbucket/connect", url.Values{}, nil)
+	wantStatus(t, "unknown source", resp, 404)
+}
+
+func TestSetup_OnlyAdministratorsCanChangeAnything(t *testing.T) {
+	s := newSetupStack(t, nil)
+	admin := s.setup()
+	s.addMember(admin)
+	member, _ := s.login("mia", memberPass)
+
+	for _, p := range []string{"/setup/cost", "/setup/deploys", "/setup/extras"} {
+		resp, body := s.do(member, "GET", p, nil, nil)
+		wantStatus(t, "member GET "+p, resp, 200)
+		if strings.Contains(body, `action="/admin/setup/`) {
+			t.Errorf("%s shows edit forms to a member", p)
+		}
+	}
+	for _, p := range []string{"/admin/setup/cost", "/admin/setup/cost/verify", "/admin/setup/cost/disconnect",
+		"/admin/setup/deploys/github/connect", "/admin/setup/deploys/github/regenerate", "/admin/setup/deploys/github/options",
+		"/admin/setup/deploys/github/disconnect", "/admin/setup/slack", "/admin/setup/llm"} {
+		resp, _ := s.do(member, "POST", p, url.Values{"region": {"eu-west-1"}}, nil)
+		wantStatus(t, "member POST "+p, resp, 403)
+	}
+	for _, sec := range []string{config.SecAWS, config.SecGitHub, config.SecSlack, config.SecLLM} {
+		if _, found, _ := s.store.GetSettings(context.Background(), sec); found {
+			t.Errorf("a member managed to save %s", sec)
+		}
+	}
+	// Anonymous requests are turned away before reaching a handler.
+	resp, _ := s.do(s.client(), "POST", "/admin/setup/cost", url.Values{}, nil)
+	wantStatus(t, "anonymous POST", resp, 401)
+	resp, _ = s.do(s.client(), "GET", "/setup/cost", nil, nil)
+	wantStatus(t, "anonymous GET", resp, 303)
+}
+
+func TestSetup_ConfigFileWinsAndLocksTheSection(t *testing.T) {
+	s := newSetupStack(t, &config.Config{External: map[string]bool{config.SecAWS: true}})
+	admin := s.setup()
+	resp, _ := s.saveAWS(admin)
+	wantStatus(t, "save a locked section", resp, 409)
+	_, body := s.do(admin, "GET", "/setup/cost", nil, nil)
+	if !strings.Contains(body, "set by your config file or environment") || strings.Contains(body, `action="/admin/setup/cost"`) {
+		t.Error("a locked section still offers its form")
+	}
+	if _, found, _ := s.store.GetSettings(context.Background(), config.SecAWS); found {
+		t.Error("a locked section was saved")
+	}
+}
+
+func TestSetup_SecretsAreNeverShownAgain(t *testing.T) {
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"Cost for AWS Lambda rose after PR 1423."}}]}`)
+	}))
+	defer llm.Close()
+
+	s := newSetupStack(t, nil)
+	admin := s.setup()
+	const (
+		slackTok = "xoxb-SECRET-slack-token-0001"
+		llmKey   = "sk-SECRET-llm-key-0002"
+		ghTok    = "ghp_SECRETgithubtoken0003"
+		awsKey   = "AKIASECRETKEYID00004"
+		awsSec   = "SECRETAWSACCESSKEYVALUE0005xx"
+	)
+	post := func(path string, v url.Values) string {
+		resp, body := s.do(admin, "POST", path, v, nil)
+		if resp.StatusCode >= 400 {
+			t.Fatalf("POST %s: %d\n%s", path, resp.StatusCode, body)
+		}
+		return body
+	}
+	post("/admin/setup/cost", url.Values{"mode": {"keys"}, "region": {"us-east-1"}, "granularity": {"DAILY"},
+		"access_key_id": {awsKey}, "secret_access_key": {awsSec}})
+	post("/admin/setup/deploys/github/connect", url.Values{})
+	post("/admin/setup/deploys/github/options", url.Values{"token": {ghTok}, "deploy_workflows": {"Deploy"}})
+	post("/admin/setup/slack", url.Values{"bot_token": {slackTok}, "channel": {"#costs"}})
+	body := post("/admin/setup/llm", url.Values{"provider": {"ollama"}, "api_key": {llmKey}, "base_url": {llm.URL + "/v1"}, "model": {"m"}})
+	if !strings.Contains(body, "Cost for AWS Lambda rose after PR 1423.") {
+		t.Errorf("the sample narrative is not shown after saving the AI settings:\n%s", body)
+	}
+
+	secrets := []string{slackTok, llmKey, ghTok, awsKey, awsSec}
+	for _, p := range []string{"/setup/cost", "/setup/deploys", "/setup/deploys?open=github", "/setup/extras", "/setup/done", "/admin/audit", "/admin/users", "/"} {
+		_, page := s.do(admin, "GET", p, nil, nil)
+		for _, sec := range secrets {
+			if strings.Contains(page, sec) {
+				t.Errorf("%s shows a saved secret (%s…)", p, sec[:8])
+			}
+		}
+	}
+	// ...nor is any of them stored in plain text.
+	for _, sec := range []string{config.SecAWS, config.SecGitHub, config.SecSlack, config.SecLLM} {
+		raw, found, _ := s.store.GetSettings(context.Background(), sec)
+		if !found {
+			t.Fatalf("%s was not saved", sec)
+		}
+		for _, secret := range secrets {
+			if strings.Contains(raw, secret) {
+				t.Errorf("%s is stored in plain text in %s", secret[:8], sec)
+			}
+		}
+	}
+
+	// Leaving a secret box blank keeps what is stored.
+	post("/admin/setup/slack", url.Values{"bot_token": {""}, "channel": {"#renamed"}})
+	got, _ := s.set.Get(context.Background(), config.SecSlack)
+	if got.Values["bot_token"] != slackTok || got.Values["channel"] != "#renamed" {
+		t.Errorf("a blank secret box replaced the stored token: %v", got.Values)
+	}
+}
+
+func TestSetup_DisconnectStopsTheWebhook(t *testing.T) {
+	s := newSetupStack(t, nil)
+	admin := s.setup()
+	s.do(admin, "POST", "/admin/setup/deploys/github/connect", url.Values{}, nil)
+	secret := s.githubSecret(admin)
+	ping := []byte(`{}`)
+	if got := s.webhook("github", "ping", secret, ping); got != 200 {
+		t.Fatalf("ping answered %d", got)
+	}
+	s.do(admin, "POST", "/admin/setup/deploys/github/disconnect", url.Values{}, nil)
+	if got := s.webhook("github", "ping", secret, ping); got != 404 {
+		t.Errorf("a disconnected source answered %d, want 404", got)
+	}
+	// Regenerating invalidates the old secret.
+	s.do(admin, "POST", "/admin/setup/deploys/github/connect", url.Values{}, nil)
+	fresh := s.githubSecret(admin)
+	s.do(admin, "POST", "/admin/setup/deploys/github/regenerate", url.Values{}, nil)
+	if got := s.webhook("github", "ping", fresh, ping); got != 401 {
+		t.Errorf("the replaced secret answered %d, want 401", got)
+	}
+}
+
+func TestSetup_ChangesAreAudited(t *testing.T) {
+	s := newSetupStack(t, nil)
+	admin := s.setup()
+	s.saveAWS(admin)
+	s.do(admin, "POST", "/admin/setup/deploys/github/connect", url.Values{}, nil)
+	s.do(admin, "POST", "/admin/setup/deploys/github/disconnect", url.Values{}, nil)
+	_, body := s.do(admin, "GET", "/admin/audit", nil, nil)
+	for _, want := range []string{auth.ActionSetupSaved, auth.ActionSetupDisconnected, ">aws<", ">github<"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the audit log is missing %q", want)
+		}
+	}
+}
+
+func TestSetup_WebhookRouteIsNotAReadableURL(t *testing.T) {
+	s := newSetupStack(t, nil)
+	s.setup()
+	resp, _ := s.do(s.client(), "GET", "/webhooks/github", nil, nil)
+	wantStatus(t, "GET /webhooks/github", resp, 303) // not public: only POST is
+	if got := s.webhook("gitlab", "ping", "", []byte(`{}`)); got != 404 {
+		t.Errorf("an unconnected source answered %d, want 404", got)
+	}
+}

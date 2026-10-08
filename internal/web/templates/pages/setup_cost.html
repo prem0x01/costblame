@@ -1,0 +1,83 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Set up costblame</h1>
+  <p class="page-subtitle">Two connections and you're done: your cloud bill, then where you deploy.</p>
+</div>
+{{template "setup_stepper" .}}
+
+<section class="card step-card">
+  <h2>1. Connect your cloud bill</h2>
+  <p class="muted">costblame reads your daily AWS spend from Cost Explorer, learns what's normal for each service, and flags spikes. It only reads cost data.</p>
+
+  {{if .Notice}}<div class="form-ok" role="status">{{.Notice}}</div>{{end}}
+  {{if .Error}}<div class="form-error" role="alert">{{.Error}}</div>{{end}}
+
+  {{with .AWS.Status}}
+    {{if .Connected}}
+    <div class="source-state ok" role="status"><span class="state-dot"></span>
+      <span><strong>Connected.</strong> Last checked {{when .LastSuccess}}.</span></div>
+    {{else if .LastError}}
+    <div class="source-state bad" role="alert"><span class="state-dot"></span>
+      <span><strong>Not connected.</strong> {{.LastError}}</span></div>
+    {{else}}
+    <div class="source-state idle"><span class="state-dot"></span><span>Not checked yet.</span></div>
+    {{end}}
+  {{end}}
+  {{if .AWS.Problem}}<div class="form-error" role="alert">{{.AWS.Problem}}</div>{{end}}
+
+  {{if .AWS.Locked}}
+  <p class="muted">This is set by your config file or environment, so it can't be changed here.</p>
+  {{else if .CanEdit}}
+  <form method="post" action="/admin/setup/cost" class="stack narrow" hx-boost="false" data-busy="Testing connection… (up to 15 seconds)">
+    <fieldset class="choice">
+      <legend>How should costblame sign in to AWS?</legend>
+      <label class="radio"><input type="radio" name="mode" value="server" {{if not .AWS.UseKeys}}checked{{end}}>
+        <span><strong>Use this server's AWS access</strong><span class="hint">An IAM role, or AWS_* environment variables, already on the machine running costblame. Nothing to enter.</span></span></label>
+      <label class="radio"><input type="radio" name="mode" value="keys" {{if .AWS.UseKeys}}checked{{end}}>
+        <span><strong>Enter an access key</strong><span class="hint">Stored encrypted. Create a read-only key for costblame.</span></span></label>
+    </fieldset>
+    <div class="keys" {{if not .AWS.UseKeys}}data-when="keys"{{end}}>
+      <label>Access key ID
+        <input type="text" name="access_key_id" autocomplete="off" spellcheck="false" placeholder="{{if .AWS.View.SecretSet.access_key_id}}•••• saved — leave blank to keep{{else}}AKIA…{{end}}">
+      </label>
+      <label>Secret access key
+        <input type="password" name="secret_access_key" autocomplete="new-password" placeholder="{{if .AWS.View.SecretSet.secret_access_key}}•••• saved — leave blank to keep{{end}}">
+      </label>
+    </div>
+    <div class="row2">
+      <label>Region
+        <input type="text" name="region" value="{{.AWS.Region}}" list="aws-regions" autocomplete="off" spellcheck="false" required>
+        <datalist id="aws-regions"><option>us-east-1</option><option>us-east-2</option><option>us-west-2</option><option>eu-west-1</option><option>eu-central-1</option><option>ap-south-1</option><option>ap-southeast-1</option></datalist>
+      </label>
+      <label>Data
+        <select name="granularity"><option value="DAILY" {{if eq .AWS.Granularity "DAILY"}}selected{{end}}>Daily (recommended)</option><option value="HOURLY" {{if eq .AWS.Granularity "HOURLY"}}selected{{end}}>Hourly (extra AWS charges)</option></select>
+      </label>
+    </div>
+    <button type="submit" class="btn-primary">Save &amp; test connection</button>
+    <span class="hint">The test makes one Cost Explorer request, which AWS bills at about $0.01.</span>
+  </form>
+
+  <details class="more">
+    <summary>What AWS permission does this need?</summary>
+    <p>Only <code>ce:GetCostAndUsage</code>. Cost Explorer must also be enabled for the account (Billing console).</p>
+    <pre class="config-snippet"><code>{
+  "Version": "2012-10-17",
+  "Statement": [{ "Effect": "Allow", "Action": "ce:GetCostAndUsage", "Resource": "*" }]
+}</code></pre>
+  </details>
+  {{if .AWS.Status.LastSuccess.IsZero}}{{else}}
+  <div class="actions">
+    <form method="post" action="/admin/setup/cost/verify" hx-boost="false"><button class="btn" type="submit">Check again</button></form>
+    {{if .AWS.UseKeys}}<form method="post" action="/admin/setup/cost/disconnect" hx-boost="false"><button class="btn-link" type="submit">Remove stored key</button></form>{{end}}
+  </div>
+  {{end}}
+  {{else}}
+  <p class="muted">Ask an administrator to connect your cloud bill.</p>
+  {{end}}
+
+  <div class="step-foot">
+    {{if .AWS.Status.Connected}}<a class="btn-primary btn-link-solid" href="/setup/deploys">Next: connect deploys &rarr;</a>
+    {{else}}<span class="muted">Next unlocks once the connection works.</span>{{end}}
+  </div>
+</section>
+{{end}}

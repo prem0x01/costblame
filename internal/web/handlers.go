@@ -44,13 +44,31 @@ type dashboardData struct {
 	Resolved   int // edges that triggered an alert and await review
 	Confirmed  int
 	Recent     []models.BlameEdge
+	Banner     *setupBanner // shown until the required setup steps are done
+}
+
+// setupBanner nudges the user towards the next setup step.
+type setupBanner struct {
+	Done, Total int
+	Label       string
+	URL         string
+	CanEdit     bool
 }
 
 // Dashboard handles GET /. Until both a cost source and a deploy source are
 // connected there's nothing real to show — send the operator to /setup
 // instead of a dashboard full of empty tables.
 func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
-	if !h.status.Ready() {
+	var banner *setupBanner
+	if h.setup != nil {
+		if st := h.setup.Status(r.Context()); !st.Complete() {
+			label, url := "Connect your cloud bill", "/setup/cost"
+			if st.Cost.Connected() {
+				label, url = "Connect where you deploy", "/setup/deploys"
+			}
+			banner = &setupBanner{Done: st.RequiredDone(), Total: 2, Label: label, URL: url, CanEdit: h.canEdit(r)}
+		}
+	} else if !h.status.Ready() {
 		http.Redirect(w, r, "/setup", http.StatusFound)
 		return
 	}
@@ -78,6 +96,7 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		Resolved:   edgeCounts[models.BlameStatusResolved],
 		Confirmed:  edgeCounts[models.BlameStatusConfirmed],
 		Recent:     recent,
+		Banner:     banner,
 	})
 }
 

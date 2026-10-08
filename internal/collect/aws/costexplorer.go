@@ -9,6 +9,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/costexplorer"
 	cetypes "github.com/aws/aws-sdk-go-v2/service/costexplorer/types"
 
@@ -37,14 +38,20 @@ type CESource struct {
 
 // NewCESource constructs a CESource using the default AWS credential chain.
 // detector's settings are validated here so a bad value fails at startup.
-func NewCESource(ctx context.Context, region string, granularity string, lookbackDays int, detector Detector, tagKeys map[string]string) (*CESource, error) {
+//
+// Options adjust how credentials are found; see WithStaticCredentials.
+func NewCESource(ctx context.Context, region string, granularity string, lookbackDays int, detector Detector, tagKeys map[string]string, opts ...Option) (*CESource, error) {
 	if err := detector.validate(lookbackDays); err != nil {
 		return nil, err
 	}
 	if err := validateTagKeys(tagKeys); err != nil {
 		return nil, err
 	}
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region))
+	loadOpts := []func(*awsconfig.LoadOptions) error{awsconfig.WithRegion(region)}
+	for _, opt := range opts {
+		loadOpts = append(loadOpts, opt())
+	}
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, loadOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("loading AWS config: %w", err)
 	}
@@ -64,6 +71,20 @@ func NewCESource(ctx context.Context, region string, granularity string, lookbac
 		detector:     detector,
 		tagKeys:      tagKeys,
 	}, nil
+}
+
+// Option adjusts NewCESource.
+type Option func() func(*awsconfig.LoadOptions) error
+
+// WithStaticCredentials uses an access key instead of the default credential
+// chain. Blank values leave the default chain in place.
+func WithStaticCredentials(accessKeyID, secretAccessKey string) Option {
+	return func() func(*awsconfig.LoadOptions) error {
+		if accessKeyID == "" || secretAccessKey == "" {
+			return func(*awsconfig.LoadOptions) error { return nil }
+		}
+		return awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(accessKeyID, secretAccessKey, ""))
+	}
 }
 
 func (s *CESource) Name() string { return sourceName }

@@ -1,0 +1,14 @@
+{{define "setup_source_status.html"}}
+{{if .Source.Connected}}
+<div class="source-state ok" id="state-{{.Source.Name}}" role="status">
+  <span class="state-dot"></span>
+  <span><strong>Connected.</strong> Last event received {{when .Source.LastDelivery}}.</span>
+</div>
+{{else}}
+<div class="source-state wait" id="state-{{.Source.Name}}" role="status"
+     hx-get="/setup/deploys/{{.Source.Name}}/status" hx-trigger="every 3s" hx-swap="outerHTML">
+  <span class="state-dot pulse"></span>
+  <span><strong>Waiting for the first event…</strong> This turns green by itself as soon as it arrives.</span>
+</div>
+{{end}}
+{{end}}

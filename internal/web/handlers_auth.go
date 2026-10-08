@@ -170,7 +170,12 @@ func (h *Handler) SetupAdminSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, auth.NewSessionCookie(token, h.auth.Config().SessionTTL, auth.CookieSecure(r, h.secure)))
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	// The new administrator's next job is connecting costblame to their cloud.
+	dest := "/"
+	if h.setup != nil {
+		dest = "/setup"
+	}
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
 // ---- account ----
