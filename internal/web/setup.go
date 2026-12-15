@@ -86,12 +86,11 @@ func (h *Handler) registerSetup(mux *http.ServeMux) {
 // ---- page data ----
 
 type stepNav struct {
-	Num      int
-	Key      string
-	Label    string
-	URL      string
-	State    string // done, current, todo
-	Optional bool
+	Num   int
+	Key   string
+	Label string
+	URL   string
+	State string // done, current, todo
 }
 
 type awsView struct {
@@ -194,7 +193,6 @@ func (h *Handler) setupBase(r *http.Request, step string) setupData {
 		Nav: []stepNav{
 			{Num: 1, Key: "cost", Label: "Cloud bill", URL: "/setup/cost", State: state("cost", st.Cost.Connected())},
 			{Num: 2, Key: "deploys", Label: "Deploys", URL: "/setup/deploys", State: state("deploys", st.AnySourceConnected())},
-			{Num: 3, Key: "extras", Label: "Alerts & AI", URL: "/setup/extras", State: state("extras", false), Optional: true},
 		},
 	}
 	return d
