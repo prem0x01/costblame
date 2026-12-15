@@ -310,6 +310,31 @@ func TestSetup_OnlyAdministratorsCanChangeAnything(t *testing.T) {
 	wantStatus(t, "anonymous GET", resp, 303)
 }
 
+// The webhook secret is what makes a deploy event trustworthy: whoever holds it
+// can forge deploys, invent suspects and set off alerts. Members can review
+// blame but not manage integrations, so they must never be sent it.
+func TestSetup_MembersNeverSeeWebhookSecrets(t *testing.T) {
+	s := newSetupStack(t, nil)
+	admin := s.setup()
+	resp, _ := s.do(admin, "POST", "/admin/setup/deploys/github/connect", url.Values{}, nil)
+	wantStatus(t, "connect github", resp, 303)
+	secret := s.githubSecret(admin)
+
+	s.addMember(admin)
+	member, _ := s.login("mia", memberPass)
+	for _, p := range []string{"/setup/deploys", "/setup/deploys?open=github", "/setup/deploys/github/status"} {
+		resp, body := s.do(member, "GET", p, nil, nil)
+		wantStatus(t, "member GET "+p, resp, 200)
+		if strings.Contains(body, secret) {
+			t.Errorf("member GET %s contains the webhook secret", p)
+		}
+	}
+	_, body := s.do(member, "GET", "/setup/deploys?open=github", nil, nil)
+	if !strings.Contains(body, "only administrators can see it") {
+		t.Errorf("member page does not say where the secret went:\n%s", body)
+	}
+}
+
 func TestSetup_ConfigFileWinsAndLocksTheSection(t *testing.T) {
 	s := newSetupStack(t, &config.Config{External: map[string]bool{config.SecAWS: true}})
 	admin := s.setup()

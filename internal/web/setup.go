@@ -111,13 +111,16 @@ type sourceCard struct {
 	Locked     bool
 	Open       bool
 	WebhookURL string
-	Secret     string // the shared secret or token the user pastes into the other system
-	View       settings.View
-	Workflows  string
-	BaseURL    string
-	Warnings   []string
-	URLWarning string
-	Problem    string
+	Secret     string // the shared secret or token the user pastes into the other system; admins only
+	// SecretHidden is set for members: the secret lets anyone forge deploy
+	// events, so only someone who could replace it gets to read it.
+	SecretHidden bool
+	View         settings.View
+	Workflows    string
+	BaseURL      string
+	Warnings     []string
+	URLWarning   string
+	Problem      string
 }
 
 type simpleView struct {
@@ -390,6 +393,9 @@ func (h *Handler) cards(r *http.Request, d setupData) []sourceCard {
 			Locked: h.setup.Locked(s.Section), View: v, WebhookURL: base + "/webhooks/" + s.Name,
 			Secret: v.Values[s.SecretField], Workflows: v.Values["deploy_workflows"], BaseURL: v.Values["base_url"],
 			Open: open == s.Name || d.Live.Source(s.Name).Enabled, Warnings: d.Live.Source(s.Name).Warnings,
+		}
+		if !d.CanEdit {
+			c.Secret, c.SecretHidden = "", true
 		}
 		if c.Status.Enabled {
 			c.URLWarning = warn

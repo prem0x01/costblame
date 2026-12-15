@@ -38,16 +38,16 @@
       {{if eq .Name "github"}}
         <li>In GitHub, open your repository (or organization) → <strong>Settings → Webhooks → Add webhook</strong>.</li>
         <li>Payload URL: <span class="copyrow"><input readonly id="url-{{.Name}}" value="{{.WebhookURL}}"><button type="button" class="btn" data-copy="#url-{{.Name}}">Copy</button></span></li>
-        <li>Content type: <code>application/json</code>. Secret: <span class="copyrow"><input readonly id="sec-{{.Name}}" value="{{.Secret}}"><button type="button" class="btn" data-copy="#sec-{{.Name}}">Copy</button></span></li>
+        <li>Content type: <code>application/json</code>. Secret: {{template "webhook_secret" .}}</li>
         <li>Choose <strong>Let me select individual events</strong> and tick <strong>Workflow runs</strong> (add <strong>Deployment statuses</strong> if you use GitHub Deployments). Then <strong>Add webhook</strong>.</li>
       {{else if eq .Name "gitlab"}}
         <li>In GitLab, open your project → <strong>Settings → Webhooks → Add new webhook</strong>.</li>
         <li>URL: <span class="copyrow"><input readonly id="url-{{.Name}}" value="{{.WebhookURL}}"><button type="button" class="btn" data-copy="#url-{{.Name}}">Copy</button></span></li>
-        <li>Secret token: <span class="copyrow"><input readonly id="sec-{{.Name}}" value="{{.Secret}}"><button type="button" class="btn" data-copy="#sec-{{.Name}}">Copy</button></span></li>
+        <li>Secret token: {{template "webhook_secret" .}}</li>
         <li>Tick <strong>Pipeline events</strong>, then <strong>Add webhook</strong> and use <strong>Test → Pipeline events</strong> to send a first event.</li>
       {{else}}
         <li>In ArgoCD's notifications config, add a webhook service that posts to: <span class="copyrow"><input readonly id="url-{{.Name}}" value="{{.WebhookURL}}"><button type="button" class="btn" data-copy="#url-{{.Name}}">Copy</button></span></li>
-        <li>Send this token as the header <code>Authorization: Bearer …</code>: <span class="copyrow"><input readonly id="sec-{{.Name}}" value="{{.Secret}}"><button type="button" class="btn" data-copy="#sec-{{.Name}}">Copy</button></span></li>
+        <li>Send this token as the header <code>Authorization: Bearer …</code>: {{template "webhook_secret" .}}</li>
         <li>Subscribe your applications to a sync-succeeded trigger. The status below turns green when the first event arrives.</li>
       {{end}}
       </ol>
@@ -96,3 +96,5 @@
   </div>
 </section>
 {{end}}
+
+{{define "webhook_secret"}}{{if .SecretHidden}}<span class="muted">only administrators can see it</span>{{else}}<span class="copyrow"><input readonly id="sec-{{.Name}}" value="{{.Secret}}"><button type="button" class="btn" data-copy="#sec-{{.Name}}">Copy</button></span>{{end}}{{end}}
