@@ -241,6 +241,23 @@ func TestSetup_TheWholeJourney(t *testing.T) {
 	}
 }
 
+// Connecting deploys before the cloud bill must not offer "Finish setup": the
+// done page would only bounce back to the cost step.
+func TestSetup_DeploysFirstPointsBackToCloudBill(t *testing.T) {
+	s := newSetupStack(t, nil)
+	admin := s.setup()
+	resp, _ := s.do(admin, "POST", "/admin/setup/deploys/github/connect", url.Values{}, nil)
+	wantStatus(t, "connect github", resp, 303)
+	ping := []byte(`{"zen":"Keep it logically awesome."}`)
+	if got := s.webhook("github", "ping", s.githubSecret(admin), ping); got != 200 {
+		t.Fatalf("signed ping answered %d, want 200", got)
+	}
+	_, body := s.do(admin, "GET", "/setup/deploys", nil, nil)
+	if strings.Contains(body, `href="/setup/done">Finish setup`) || !strings.Contains(body, `href="/setup/cost">Next: connect your cloud bill`) {
+		t.Errorf("deploys connected without a cloud bill should lead to /setup/cost:\n%s", body)
+	}
+}
+
 func TestSetup_ValidationRejectsBadInputAndSavesNothing(t *testing.T) {
 	s := newSetupStack(t, nil)
 	admin := s.setup()
