@@ -1,12 +1,12 @@
 {{define "content"}}
 <div class="page-head">
   <h1>Set up costblame</h1>
-  <p class="page-subtitle">The required setup is {{if .Live.Complete}}done{{else}}not finished yet{{end}}. These two are optional and can be added any time.</p>
+  <p class="page-subtitle">Optional extras. costblame works without them.</p>
 </div>
 {{template "setup_stepper" .}}
 
 <section class="card step-card">
-  <h2>3. Alerts &amp; AI <span class="muted">(optional)</span></h2>
+  <h2>Alerts &amp; AI <span class="muted">(optional)</span></h2>
   {{if .Notice}}<div class="form-ok" role="status">{{.Notice}}</div>{{end}}
   {{if .TestOK}}<div class="form-ok" role="status">{{.TestOK}}</div>{{end}}
   {{if .Error}}<div class="form-error" role="alert">{{.Error}}</div>{{end}}
@@ -69,8 +69,8 @@
   </details>
 
   <div class="step-foot">
-    <a class="btn-link" href="/setup/deploys">&larr; Back</a>
-    <a class="btn-primary btn-link-solid" href="{{if .Live.Complete}}/setup/done{{else}}/setup{{end}}">{{if .Live.Complete}}Finish{{else}}Back to setup{{end}} &rarr;</a>
+    <a class="btn-link" href="{{if .Live.Complete}}/setup/done{{else}}/setup{{end}}">&larr; Back</a>
+    <a class="btn-primary btn-link-solid" href="/">Go to the dashboard &rarr;</a>
   </div>
 </section>
 {{end}}
