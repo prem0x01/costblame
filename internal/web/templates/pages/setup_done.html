@@ -1,0 +1,23 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>You're all set</h1>
+  <p class="page-subtitle">costblame is watching your cloud bill and your deploys.</p>
+</div>
+{{template "setup_stepper" .}}
+
+<section class="card step-card">
+  <ul class="checklist">
+    <li class="ok"><span>&#10003;</span> Cloud bill connected{{if not .Live.Cost.LastSuccess.IsZero}} <span class="muted">— last checked {{when .Live.Cost.LastSuccess}}</span>{{end}}</li>
+    <li class="ok"><span>&#10003;</span> Deploys connected <span class="muted">— {{range $i, $s := .Live.Sources}}{{if $s.Connected}}{{$s.Name}} {{end}}{{end}}</span></li>
+    <li class="{{if .Live.SlackConfigured}}ok{{else}}off{{end}}"><span>{{if .Live.SlackConfigured}}&#10003;{{else}}&ndash;{{end}}</span> Slack alerts {{if .Live.SlackConfigured}}on{{else}}<a href="/setup/extras">add</a>{{end}}</li>
+    <li class="{{if ne .Live.Narrative "template"}}ok{{else}}off{{end}}"><span>{{if ne .Live.Narrative "template"}}&#10003;{{else}}&ndash;{{end}}</span> AI explanations {{if ne .Live.Narrative "template"}}({{.Live.Narrative}}){{else}}<a href="/setup/extras">add</a>{{end}}</li>
+  </ul>
+  <h3>What happens now</h3>
+  <ol class="instructions">
+    <li>costblame checks your bill every 15 minutes and flags services whose spend jumps well above their normal level. A service needs about a week of history before it can be flagged.</li>
+    <li>For each spike it lists the deploys that landed just before it, ranked by how likely they are to be the cause.</li>
+    <li>Review them on the dashboard and confirm or dismiss. That teaches costblame which deploys to trust.</li>
+  </ol>
+  <div class="step-foot"><a class="btn-primary btn-link-solid" href="/">Go to the dashboard &rarr;</a></div>
+</section>
+{{end}}

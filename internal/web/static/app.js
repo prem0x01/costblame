@@ -66,3 +66,46 @@
     flashSettled(evt.detail && evt.detail.target);
   });
 })();
+
+// Copy buttons: <button data-copy="#selector"> copies that input's value.
+// navigator.clipboard only exists on HTTPS and localhost, so fall back to
+// selecting the text and execCommand for plain-HTTP installs.
+(function () {
+  "use strict";
+  document.addEventListener("click", function (ev) {
+    var btn = ev.target.closest && ev.target.closest("[data-copy]");
+    if (!btn) return;
+    var input = document.querySelector(btn.getAttribute("data-copy"));
+    if (!input) return;
+    var done = function () {
+      var old = btn.textContent;
+      btn.textContent = "Copied";
+      setTimeout(function () { btn.textContent = old; }, 1500);
+    };
+    var fallback = function () {
+      input.focus();
+      input.select();
+      try { if (document.execCommand("copy")) done(); } catch (e) { /* the text stays selected for a manual copy */ }
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(input.value).then(done, fallback);
+    } else {
+      fallback();
+    }
+  });
+})();
+
+// Forms that make a live call (testing AWS, Slack, an AI provider) can take a
+// few seconds: show that something is happening and stop double submits.
+(function () {
+  "use strict";
+  document.addEventListener("submit", function (ev) {
+    var form = ev.target;
+    var msg = form.getAttribute && form.getAttribute("data-busy");
+    if (!msg) return;
+    var btn = form.querySelector("button[type=submit]");
+    if (!btn) return;
+    // Disable after the browser has collected the form, so nothing is lost.
+    setTimeout(function () { btn.disabled = true; btn.textContent = msg; }, 0);
+  });
+})();

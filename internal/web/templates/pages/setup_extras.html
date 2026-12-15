@@ -1,0 +1,76 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Set up costblame</h1>
+  <p class="page-subtitle">Optional extras. costblame works without them.</p>
+</div>
+{{template "setup_stepper" .}}
+
+<section class="card step-card">
+  <h2>Alerts &amp; AI <span class="muted">(optional)</span></h2>
+  {{if .Notice}}<div class="form-ok" role="status">{{.Notice}}</div>{{end}}
+  {{if .TestOK}}<div class="form-ok" role="status">{{.TestOK}}</div>{{end}}
+  {{if .Error}}<div class="form-error" role="alert">{{.Error}}</div>{{end}}
+
+  <details class="source" open>
+    <summary><span class="source-title">Slack alerts</span>
+      {{if .Slack.Configured}}<span class="pill pill-done">On</span>{{else}}<span class="pill pill-neutral">Off</span>{{end}}</summary>
+    <p class="muted">Get a message in a channel when costblame is confident which deploy caused a spike. Without Slack, everything is still in the dashboard.</p>
+    {{if .Slack.Locked}}<p class="muted">Set by your config file or environment.</p>
+    {{else if .CanEdit}}
+    <details class="more"><summary>How do I get a bot token?</summary>
+      <ol class="instructions">
+        <li>Go to <code>api.slack.com/apps</code> → <strong>Create New App</strong> → From scratch.</li>
+        <li><strong>OAuth &amp; Permissions</strong> → add the <code>chat:write</code> bot scope → <strong>Install to Workspace</strong>.</li>
+        <li>Copy the <strong>Bot User OAuth Token</strong> (starts with <code>xoxb-</code>) below, and invite the bot to your channel with <code>/invite @your-bot</code>.</li>
+      </ol>
+    </details>
+    <form method="post" action="/admin/setup/slack" class="stack narrow" hx-boost="false" data-busy="Sending test message…">
+      <label>Bot token
+        <input type="password" name="bot_token" autocomplete="new-password" placeholder="{{if .Slack.View.SecretSet.bot_token}}•••• saved — leave blank to keep{{else}}xoxb-…{{end}}">
+      </label>
+      <label>Channel
+        <input type="text" name="channel" value="{{.Slack.Channel}}" placeholder="#cloud-costs" autocomplete="off" required>
+      </label>
+      <button type="submit" class="btn-primary">Save &amp; send test message</button>
+    </form>
+    {{if .Slack.Configured}}<form method="post" action="/admin/setup/slack/disconnect" hx-boost="false"><button class="btn-link" type="submit">Turn off Slack</button></form>{{end}}
+    {{else}}<p class="muted">Ask an administrator to set this up.</p>{{end}}
+  </details>
+
+  <details class="source" {{if .Preview}}open{{end}}>
+    <summary><span class="source-title">AI-written explanations</span>
+      {{if .LLM.Configured}}<span class="pill pill-done">{{.Live.Narrative}}</span>{{else}}<span class="pill pill-neutral">Plain templates</span>{{end}}</summary>
+    <p class="muted">Without this, each blame is explained with a fixed sentence. With an AI provider it reads like a short note from a colleague.</p>
+    {{if .LLM.Locked}}<p class="muted">Set by your config file or environment.</p>
+    {{else if .CanEdit}}
+    <form method="post" action="/admin/setup/llm" class="stack narrow" hx-boost="false" data-busy="Asking the AI for a sample… (up to 30 seconds)">
+      <label>Provider
+        <select name="provider">
+          <option value="anthropic" {{if eq .LLM.Provider "anthropic"}}selected{{end}}>Anthropic</option>
+          <option value="openai" {{if eq .LLM.Provider "openai"}}selected{{end}}>OpenAI or compatible</option>
+          <option value="ollama" {{if eq .LLM.Provider "ollama"}}selected{{end}}>Ollama (runs locally)</option>
+        </select>
+      </label>
+      <label>API key
+        <input type="password" name="api_key" autocomplete="new-password" placeholder="{{if .LLM.View.SecretSet.api_key}}•••• saved — leave blank to keep{{end}}">
+        <span class="hint">Not needed for Ollama.</span>
+      </label>
+      <label>Model <span class="hint">(optional)</span>
+        <input type="text" name="model" value="{{.LLM.Model}}" autocomplete="off" placeholder="provider default">
+      </label>
+      <label>Server address <span class="hint">(optional; for compatible or local servers)</span>
+        <input type="text" name="base_url" value="{{.LLM.BaseURL}}" autocomplete="off" placeholder="http://localhost:11434/v1">
+      </label>
+      <button type="submit" class="btn-primary">Save &amp; show a sample</button>
+    </form>
+    {{if .Preview}}<blockquote class="sample"><span class="hint">Sample explanation</span>{{.Preview}}</blockquote>{{end}}
+    {{if .LLM.Configured}}<form method="post" action="/admin/setup/llm/disconnect" hx-boost="false"><button class="btn-link" type="submit">Go back to plain templates</button></form>{{end}}
+    {{else}}<p class="muted">Ask an administrator to set this up.</p>{{end}}
+  </details>
+
+  <div class="step-foot">
+    <a class="btn-link" href="{{if .Live.Complete}}/setup/done{{else}}/setup{{end}}">&larr; Back</a>
+    <a class="btn-primary btn-link-solid" href="/">Go to the dashboard &rarr;</a>
+  </div>
+</section>
+{{end}}

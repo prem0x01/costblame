@@ -26,7 +26,13 @@ type options struct {
 	auth          *auth.Service
 	secureCookies bool
 	audit         handlers.Auditor
+	webhooks      http.Handler
 }
+
+// WithWebhooks mounts one handler at POST /webhooks/{source}. It decides per
+// request which receiver (if any) is connected, so sources can be connected and
+// disconnected while the server runs.
+func WithWebhooks(h http.Handler) Option { return func(o *options) { o.webhooks = h } }
 
 // WithAuth turns on user accounts and sessions: browsers sign in at /login, the
 // API token keeps working for /api only, and admin routes need an administrator.
@@ -90,6 +96,10 @@ func New(
 	for name, h := range webhooks {
 		mux.Handle("POST /webhooks/"+name, h)
 		slog.Info("webhook receiver mounted", "path", "/webhooks/"+name)
+	}
+
+	if o.webhooks != nil {
+		mux.Handle("POST /webhooks/{source}", o.webhooks)
 	}
 
 	// Health check

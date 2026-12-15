@@ -9,6 +9,7 @@ import (
 
 	"github.com/prem0x01/costblame/internal/api/handlers"
 	"github.com/prem0x01/costblame/internal/auth"
+	"github.com/prem0x01/costblame/internal/settings"
 )
 
 // Handler serves the costblame HTML UI.
@@ -16,6 +17,9 @@ type Handler struct {
 	store     handlers.BlameStore
 	status    SystemStatus
 	templates *templateSet
+
+	setup    Setup             // nil: the old read-only setup page
+	settings *settings.Service // where the setup pages save their values
 
 	auth   *auth.Service // nil: no user accounts (single-token mode)
 	audit  handlers.Auditor
@@ -62,7 +66,7 @@ type pageBase struct {
 // base builds the fields every page needs, including who is signed in so the
 // sidebar can show them and the admin links.
 func (h *Handler) base(r *http.Request, active string) pageBase {
-	b := pageBase{Active: active, Status: h.status}
+	b := pageBase{Active: active, Status: h.systemStatus(r.Context())}
 	if id := auth.FromContext(r.Context()); id != nil && id.User != nil {
 		b.User, b.IsAdmin = id.User, id.IsAdmin()
 	}
@@ -72,7 +76,11 @@ func (h *Handler) base(r *http.Request, active string) pageBase {
 // Register mounts every UI route and the static asset handler on mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", h.Dashboard)
-	mux.HandleFunc("GET /setup", h.Setup)
+	if h.setup != nil {
+		h.registerSetup(mux)
+	} else {
+		mux.HandleFunc("GET /setup", h.Setup)
+	}
 	mux.HandleFunc("GET /blame", h.BlameList)
 	mux.HandleFunc("GET /blame/{id}", h.BlameDetail)
 	mux.HandleFunc("POST /blame/{id}/confirm", h.ConfirmBlame)

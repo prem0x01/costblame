@@ -420,6 +420,23 @@ costblame tui       # terminal UI (separate terminal)
 costblame report    # print the blame table to stdout
 ```
 
+### First run: guided setup
+
+You do not need to write a config file to get started. Start costblame and open it in a browser:
+
+1. **Create the first administrator.** The page asks for a one-time setup token, which `costblame serve` prints in its log (see [Authentication](#authentication)).
+2. **Connect your cloud bill.** Choose *Use this server's AWS access* (an IAM role or `AWS_*` variables on the machine) or enter an access key. **Save & test connection** makes one Cost Explorer request and tells you in plain words what is wrong if it fails.
+3. **Connect where you deploy.** Pick GitHub Actions, GitLab CI or ArgoCD. costblame creates the webhook secret and shows the exact URL and values to paste into that system. The card turns green by itself when the first event arrives, and only then does the step count as done: a source is *connected* once a delivery that passed its signature or token check has been received.
+4. **Optional:** Slack alerts (with a test message) and an AI provider (with a sample explanation).
+
+The dashboard shows *Finish setup — 1 of 2 done* until steps 2 and 3 are complete. Everything takes effect immediately; there is no restart.
+
+**Where the settings live.** Values you enter are stored in the database. Secrets (tokens, API keys, webhook secrets) are encrypted with AES-256-GCM, bound to the field they belong to. They are never shown again, except webhook secrets, which an administrator can see because they must be pasted into another system. The key comes from `COSTBLAME_SECRET_KEY` (32 random bytes, base64) if set; otherwise costblame creates `costblame.key` (mode `0600`) next to the database. Be clear about what this buys you: with the default key file, the key sits beside the data (in Docker, on the same volume), so it protects a copy of the database file taken on its own, not a compromised host. Set `COSTBLAME_SECRET_KEY` from a secret store to separate them. If the key is lost, the setup page asks you to enter those secrets again; nothing crashes.
+
+**Config files still win.** Anything set in `costblame.yaml` or the environment (including the conventional `GITHUB_TOKEN`, `SLACK_BOT_TOKEN`, `ANTHROPIC_API_KEY`, …) keeps working exactly as before. A section with any such value is shown as *set by your config file or environment* and is read-only in the UI, so a setting never has two sources. Only the connection settings are in the UI; tuning (`correlation.*`, `service_map`, `tag_keys`) stays in the config file.
+
+**Existing installs.** costblame has always started an AWS poller with the default AWS credentials, and still does, so a server with an IAM role keeps collecting and step 1 shows as connected after the first successful collection. The dashboard no longer redirects to the setup page; it shows the banner instead.
+
 ### Upgrading
 
 `costblame serve` and `costblame migrate` apply schema migrations automatically, each inside a transaction. **Back up the database first** (copy `costblame.db`, including any `-wal`/`-shm` files, or run `sqlite3 costblame.db ".backup costblame.bak"`). Migration `003` merges duplicate blame edges, keeping one that a human reviewed, and deletes the extra rows; it also backfills alert bookkeeping so alerts that were already handled are not re-sent after the upgrade.
@@ -428,10 +445,11 @@ costblame report    # print the blame table to stdout
 
 ## Web UI
 
-The server also serves a browser UI on the same port, behind the same token (see [Authentication](#authentication)):
+The server also serves a browser UI on the same port, behind a sign-in (see [Authentication](#authentication)):
 
 | Page | What it shows |
 |---|---|
+| **Setup** (`/setup`) | The guided journey: cloud bill, deploys, optional alerts and AI. Administrators change settings; members see the status read-only. |
 | **Dashboard** (`/`) | Exact counts of anomalies needing review, alerted edges awaiting review, unblamed anomalies and confirmed blames, each linking to the matching list, plus the latest activity. |
 | **Anomalies** (`/anomalies`) | Every flagged cost spike with its state, candidate count and best score; filter tabs (`?state=`) with counts. |
 | **Anomaly** (`/anomalies/{id}`) | One spike: its cost history and **every candidate deploy ranked by confidence, with Confirm and Dismiss on each**, including low-confidence pending ones. |
@@ -543,6 +561,7 @@ Any YAML key maps to `COSTBLAME_<SECTION>_<KEY>` (dots become underscores): `COS
 | `COSTBLAME_SERVER_API_TOKEN` | Token for scripts calling `/api` (generated at startup if unset) |
 | `COSTBLAME_SERVER_SECURE_COOKIES` | `true` when TLS is terminated in front of costblame |
 | `COSTBLAME_AUTH_BOOTSTRAP_TOKEN` | Fixed first-run setup token (generated and logged if unset) |
+| `COSTBLAME_SECRET_KEY` | Key (32 random bytes, base64) that encrypts secrets saved in the setup UI; a key file next to the database is used if unset |
 | `SLACK_BOT_TOKEN`, `SLACK_CHANNEL` | Enables Slack alerts |
 
 Explicit config (YAML or `COSTBLAME_*`) always wins over conventional fallbacks.

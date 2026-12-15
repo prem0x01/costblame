@@ -23,6 +23,16 @@ var funcMap = template.FuncMap{
 	"signedPct": func(f float64) string { return fmt.Sprintf("%+.1f%%", f) },
 	"money":     func(f float64) string { return fmt.Sprintf("$%.2f", f) },
 	"sparkline": sparkline,
+	// dict builds a map for passing several values to a sub-template.
+	"dict": func(kv ...any) map[string]any {
+		m := make(map[string]any, len(kv)/2)
+		for i := 0; i+1 < len(kv); i += 2 {
+			if k, ok := kv[i].(string); ok {
+				m[k] = kv[i+1]
+			}
+		}
+		return m
+	},
 	// when formats a time for display; the zero value and nil show a dash.
 	"when": func(t time.Time) string {
 		if t.IsZero() {
