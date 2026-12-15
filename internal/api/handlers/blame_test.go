@@ -133,6 +133,15 @@ func (f *fakeStore) BlameEdgesBySnapshot(ctx context.Context, snapshotID uuid.UU
 	return out, nil
 }
 
+func (f *fakeStore) ReviewBlameEdge(ctx context.Context, id uuid.UUID, status models.BlameStatus, actor string, at time.Time) error {
+	e, ok := f.edges[id]
+	if !ok {
+		return sql.ErrNoRows
+	}
+	e.Status, e.ReviewedBy = status, actor
+	return nil
+}
+
 func (f *fakeStore) UpdateBlameStatus(ctx context.Context, id uuid.UUID, status models.BlameStatus) error {
 	e, ok := f.edges[id]
 	if !ok {

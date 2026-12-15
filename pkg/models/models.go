@@ -152,6 +152,10 @@ type BlameEdge struct {
 	Narrative         string             `db:"narrative"           json:"narrative"`
 	Status            BlameStatus        `db:"status"              json:"status"`
 	CreatedAt         time.Time          `db:"created_at"          json:"created_at"`
+	// ReviewedBy names who confirmed or dismissed the edge (a username, or
+	// "api-token" for scripts), and ReviewedAt when. Empty for unreviewed edges.
+	ReviewedBy string     `db:"reviewed_by" json:"reviewed_by,omitempty"`
+	ReviewedAt *time.Time `db:"reviewed_at" json:"reviewed_at,omitempty"`
 	// Denormalized joins — populated by store on read, not persisted in columns.
 	CostSnapshot *CostSnapshot `db:"-" json:"cost_snapshot,omitempty"`
 	DeployEvent  *DeployEvent  `db:"-" json:"deploy_event,omitempty"`

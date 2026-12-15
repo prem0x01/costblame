@@ -74,6 +74,20 @@
       <a href="/setup" class="setup-link">Finish setup &rarr;</a>
       {{end}}
     </div>
+
+    {{if .User}}
+    <div class="sidebar-user">
+      {{if .IsAdmin}}
+      <a href="/admin/users" class="user-link {{if eq .Active "users"}}active{{end}}">Users</a>
+      <a href="/admin/audit" class="user-link {{if eq .Active "audit"}}active{{end}}">Audit log</a>
+      {{end}}
+      <a href="/account" class="user-who {{if eq .Active "account"}}active{{end}}">
+        <span class="user-name">{{if .User.DisplayName}}{{.User.DisplayName}}{{else}}{{.User.Username}}{{end}}</span>
+        <span class="role-badge">{{.User.Role}}</span>
+      </a>
+      <form method="post" action="/logout" hx-boost="false"><button type="submit" class="btn-link">Sign out</button></form>
+    </div>
+    {{end}}
   </aside>
 
   <main class="page-enter">

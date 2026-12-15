@@ -364,3 +364,29 @@ a.card-link { display: block; color: inherit; text-decoration: none; }
 .badge-state-resolved { background: var(--ink); color: var(--ink-fg); }
 .badge-state-confirmed { background: var(--surface); color: var(--fg); border-color: var(--border); }
 .badge-state-dismissed { background: transparent; color: var(--muted); opacity: 0.7; }
+
+/* ---- auth ---- */
+.auth-body { display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 1rem; }
+.auth-card { position: relative; width: 100%; max-width: 26rem; background: var(--surface, #fff); border: 1px solid var(--border, #ddd); border-radius: 14px; padding: 2rem; box-shadow: var(--shadow); }
+.auth-brand { display: flex; flex-direction: column; margin-bottom: 1.25rem; }
+.auth-card h1 { font-size: 1.3rem; margin: 0 0 0.75rem; }
+.stack { display: flex; flex-direction: column; gap: 0.9rem; }
+.stack.narrow { max-width: 24rem; }
+.stack label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.85rem; font-weight: 600; }
+.stack input, td input[type=password], select { font: inherit; padding: 0.5rem 0.65rem; border: 1px solid var(--border, #ccc); border-radius: 8px; background: transparent; color: inherit; }
+.hint { font-weight: 400; color: var(--muted); font-size: 0.78rem; }
+.form-error, .form-ok { padding: 0.65rem 0.85rem; border-radius: 8px; margin: 0 0 1rem; font-size: 0.88rem; border: 1px solid var(--border, #ccc); }
+.form-error { border-left: 4px solid #c0392b; }
+.form-ok { border-left: 4px solid #2e8b57; }
+form.inline { display: inline-flex; gap: 0.4rem; align-items: center; margin-right: 0.5rem; }
+.btn-link { background: none; border: 0; padding: 0; font: inherit; color: var(--muted); text-decoration: underline; cursor: pointer; }
+.btn-link:hover { color: var(--fg); }
+.role-badge { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.05em; border: 1px solid var(--border, #ccc); border-radius: 999px; padding: 0.05rem 0.5rem; color: var(--muted); }
+.sidebar-user { margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid var(--border, #ddd); display: flex; flex-direction: column; gap: 0.45rem; font-size: 0.85rem; }
+.sidebar-user .user-link, .sidebar-user .user-who { color: inherit; text-decoration: none; }
+.sidebar-user .active { font-weight: 700; }
+.user-who { display: flex; align-items: center; gap: 0.5rem; }
+.pager { display: flex; align-items: center; gap: 1rem; margin-top: 1rem; }
+.stack .btn-primary { background: var(--ink); color: var(--ink-fg); margin-top: 0.4rem; cursor: pointer; font: inherit; font-weight: 600; padding: 0.6rem 1.1rem; }
+.stack .btn-primary:focus-visible, .stack input:focus-visible, select:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+main section.card + section.card { margin-top: 1.25rem; }

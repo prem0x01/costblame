@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/prem0x01/costblame/internal/auth"
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
@@ -22,15 +23,47 @@ type BlameStore interface {
 	BlameEdgeByID(ctx context.Context, id uuid.UUID) (*models.BlameEdge, error)
 	BlameEdgesBySnapshot(ctx context.Context, snapshotID uuid.UUID) ([]models.BlameEdge, error)
 	UpdateBlameStatus(ctx context.Context, id uuid.UUID, status models.BlameStatus) error
+	ReviewBlameEdge(ctx context.Context, id uuid.UUID, status models.BlameStatus, actor string, at time.Time) error
 	ListAnomalies(ctx context.Context, f models.AnomalyFilter) ([]models.AnomalySummary, error)
 	AnomalyStateCounts(ctx context.Context) (map[models.AnomalyState]int, error)
 	CostSnapshotByID(ctx context.Context, id uuid.UUID) (*models.CostSnapshot, error)
 	CostSnapshotsByService(ctx context.Context, service string, from, to time.Time) ([]models.CostSnapshot, error)
 }
 
+// Auditor records who did something. The auth service implements it.
+type Auditor interface {
+	Audit(ctx context.Context, actor auth.Actor, action, target, detail, ip string)
+}
+
 // BlameHandler provides blame-related REST endpoints.
 type BlameHandler struct {
 	store BlameStore
+	audit Auditor
+}
+
+// WithAuditor makes confirm and dismiss write to the audit log.
+func (h *BlameHandler) WithAuditor(a Auditor) *BlameHandler {
+	h.audit = a
+	return h
+}
+
+// ReviewEdge confirms or dismisses an edge on behalf of whoever made the request,
+// recording them as the reviewer and writing an audit event. The API and the web
+// UI both use it so that attribution cannot differ between the two paths.
+func ReviewEdge(r *http.Request, store BlameStore, aud Auditor, id uuid.UUID, status models.BlameStatus) error {
+	identity := auth.FromContext(r.Context())
+	actor := identity.Actor() // zero Actor when there is no identity (single-token mode in tests)
+	if err := store.ReviewBlameEdge(r.Context(), id, status, actor.Name, time.Now()); err != nil {
+		return err
+	}
+	if aud != nil && identity != nil {
+		action := auth.ActionBlameConfirm
+		if status == models.BlameStatusDismissed {
+			action = auth.ActionBlameDismiss
+		}
+		aud.Audit(r.Context(), actor, action, id.String(), "", auth.ClientIP(r))
+	}
+	return nil
 }
 
 // NewBlameHandler creates a BlameHandler.
@@ -148,7 +181,7 @@ func (h *BlameHandler) updateStatus(w http.ResponseWriter, r *http.Request, stat
 		return
 	}
 
-	if err := h.store.UpdateBlameStatus(r.Context(), id, status); err != nil {
+	if err := ReviewEdge(r, h.store, h.audit, id, status); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			jsonError(w, "not found", http.StatusNotFound)
 			return

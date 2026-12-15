@@ -476,7 +476,13 @@ cost:
     granularity: DAILY          # DAILY or HOURLY
 
 server:
-  api_token: ""                 # protects the web UI and /api; blank = generated at startup (see logs)
+  api_token: ""                 # machine token for scripts calling /api; blank = generated at startup (see logs)
+  secure_cookies: false         # set true behind an HTTPS proxy so the session cookie is marked Secure
+
+auth:                           # browser sign-in (see Authentication)
+  session_ttl: 168h             # a login lasts at most this long (7 days)
+  idle_timeout: 12h             # ...and ends sooner if unused for this long
+  bootstrap_token: ""           # first-run setup token; blank = generated and printed at startup
 
 database:
   driver: sqlite
@@ -534,7 +540,9 @@ Any YAML key maps to `COSTBLAME_<SECTION>_<KEY>` (dots become underscores): `COS
 | `COSTBLAME_SOURCES_GITHUB_DEPLOY_WORKFLOWS` | Comma-separated workflows that count as deploys, e.g. `Deploy,release.yml` |
 | `GITLAB_WEBHOOK_SECRET`, `GITLAB_TOKEN` | Enables the GitLab source; the token (`read_api`) adds changed-file enrichment |
 | `ARGOCD_WEBHOOK_TOKEN` | Bearer token ArgoCD must send (required to enable the ArgoCD source) |
-| `COSTBLAME_SERVER_API_TOKEN` | Token for the web UI and `/api` (generated at startup if unset) |
+| `COSTBLAME_SERVER_API_TOKEN` | Token for scripts calling `/api` (generated at startup if unset) |
+| `COSTBLAME_SERVER_SECURE_COOKIES` | `true` when TLS is terminated in front of costblame |
+| `COSTBLAME_AUTH_BOOTSTRAP_TOKEN` | Fixed first-run setup token (generated and logged if unset) |
 | `SLACK_BOT_TOKEN`, `SLACK_CHANNEL` | Enables Slack alerts |
 
 Explicit config (YAML or `COSTBLAME_*`) always wins over conventional fallbacks.
@@ -569,13 +577,29 @@ Unknown `status` or `state` values return `400` with the accepted values, and em
 
 ### Authentication
 
-The web UI and everything under `/api` require the **API token** (`server.api_token` / `COSTBLAME_SERVER_API_TOKEN`). Send it as a bearer token, or as the password in HTTP Basic auth with any username — browsers show a login prompt, `curl -u :$TOKEN` works too:
+People sign in with a **username and password**; scripts use an **API token**.
+
+**First run.** While no user exists, every page redirects to `/setup-admin`. The page asks for a one-time setup token, which `costblame serve` prints in its log, and creates the first administrator, who is signed in straight away. Once an administrator exists `/setup-admin` returns `404`. Set `auth.bootstrap_token` if you want to choose the token (for example to provision it from a secret store).
+
+**Roles.** An *administrator* can do everything, plus manage users (`/admin/users`: create, change role, disable or enable, reset a password) and read the audit log (`/admin/audit`). A *member* can use the product and review blame (confirm or dismiss), and manage their own account at `/account` (change password, see and sign out their sessions). The last active administrator cannot be demoted or disabled.
+
+**Who did what.** Confirming or dismissing a blame edge records the reviewer and time on the edge. Sign-ins (and failed or throttled attempts), logouts, user and password changes and reviews go to the audit log. Passwords and tokens are never recorded.
+
+**Sessions and passwords.** Passwords are hashed with argon2id (at least 12 characters). A session is an opaque random token in an `HttpOnly`, `SameSite=Lax` cookie; only its SHA-256 is stored, so a leaked database cannot be replayed. Sessions end after `auth.session_ttl`, after `auth.idle_timeout` of inactivity, on sign-out, and immediately when a user is disabled; changing or resetting a password signs that user out everywhere else. Repeated failed sign-ins are throttled per account and per address, and an unknown user takes the same time as a wrong password. The cookie is marked `Secure` on HTTPS requests, or always with `server.secure_cookies: true` — set that when a proxy terminates TLS (costblame does not trust `X-Forwarded-Proto`). Do not set it if you reach costblame over plain HTTP from another machine: the browser discards a `Secure` cookie there and you would be sent back to the sign-in page. (`http://localhost` is fine either way.) State-changing requests that a browser marks as cross-site are rejected (CSRF protection), including the sign-in form; scripts and `curl` are unaffected. Behind a reverse proxy, forward the original `Host` header so the same-origin check matches.
+
+**API token.** `/api/*` also accepts the token (`server.api_token` / `COSTBLAME_SERVER_API_TOKEN`) as a bearer token or as the password of HTTP Basic auth, so existing scripts keep working. It authenticates only `/api`; it does not open the web UI or the admin routes, and reviews made with it appear as `api-token`. If no token is configured, `costblame serve` generates one at startup and prints it, so a fresh install is never left open.
 
 ```bash
 curl -H "Authorization: Bearer $COSTBLAME_SERVER_API_TOKEN" http://localhost:8080/api/blame
 ```
 
-If no token is configured, `costblame serve` generates a random one at startup and prints it in the log, so a fresh install is never left open. It changes on every restart — set it explicitly for scripts and dashboards. State-changing requests that a browser marks as cross-site are rejected (CSRF protection); scripts and `curl` are unaffected. If you serve costblame behind a reverse proxy, forward the original `Host` header so same-origin checks match.
+**Locked out?** With shell access to the host, set a new password directly in the database (this also signs the user out everywhere and is audited):
+
+```bash
+read -rs PW && printf '%s\n' "$PW" | costblame user reset-password alice
+```
+
+> **Upgrading from the single-token UI:** the web UI no longer accepts the API token through a browser Basic-auth prompt. After upgrading, open the UI, follow the redirect to `/setup-admin` and create the first administrator using the setup token from the log. `/api` scripts need no change.
 
 Webhook receivers (`POST /webhooks/<source>`), `/healthz` and `/static/*` need no token — the receivers verify their own signatures or tokens (below). They are mounted on the same port for every enabled source.
 

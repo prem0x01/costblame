@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/prem0x01/costblame/internal/api/handlers"
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
@@ -71,7 +72,7 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.templates.renderPage(w, "dashboard.html", dashboardData{
-		pageBase:   h.base("dashboard"),
+		pageBase:   h.base(r, "dashboard"),
 		Unblamed:   anomalyCounts[models.AnomalyStateUnblamed],
 		Candidates: anomalyCounts[models.AnomalyStateCandidates],
 		Resolved:   edgeCounts[models.BlameStatusResolved],
@@ -134,7 +135,7 @@ func (h *Handler) BlameList(w http.ResponseWriter, r *http.Request) {
 		tabs = append(tabs, tab{Label: t.Label, Href: "/blame?status=" + t.Value, Count: countStatuses(counts, ts), Active: t.Value == selected})
 	}
 	h.templates.renderPage(w, "blame_list.html", blameListData{
-		pageBase: h.base("blame"), Edges: edges, Tabs: tabs, Selected: selected, Matching: countStatuses(counts, statuses),
+		pageBase: h.base(r, "blame"), Edges: edges, Tabs: tabs, Selected: selected, Matching: countStatuses(counts, statuses),
 	})
 }
 
@@ -177,7 +178,7 @@ func (h *Handler) BlameDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.templates.renderPage(w, "blame_detail.html", blameDetailData{
-		pageBase: h.base("blame"),
+		pageBase: h.base(r, "blame"),
 		Edge:     edge,
 		History:  history,
 	})
@@ -188,7 +189,7 @@ func (h *Handler) BlameDetail(w http.ResponseWriter, r *http.Request) {
 // sidebar as a status check. It renders nothing but real config-derived
 // status; there's no form here that would need to actually persist anything.
 func (h *Handler) Setup(w http.ResponseWriter, r *http.Request) {
-	h.templates.renderPage(w, "setup.html", pageBase{Active: "setup", Status: h.status})
+	h.templates.renderPage(w, "setup.html", h.base(r, "setup"))
 }
 
 // anomaliesData backs templates/pages/anomalies.html.
@@ -259,7 +260,7 @@ func (h *Handler) AnomalyList(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.templates.renderPage(w, "anomalies.html", anomaliesData{
-		pageBase: h.base("anomalies"), Anomalies: anomalies, Tabs: tabs, Selected: selected, Matching: matching,
+		pageBase: h.base(r, "anomalies"), Anomalies: anomalies, Tabs: tabs, Selected: selected, Matching: matching,
 	})
 }
 
@@ -317,7 +318,7 @@ func (h *Handler) AnomalyDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.templates.renderPage(w, "anomaly_detail.html", anomalyDetailData{
-		pageBase: h.base("anomalies"), Anomaly: snap, State: models.StateOf(counts), Counts: counts, Edges: edges, History: history,
+		pageBase: h.base(r, "anomalies"), Anomaly: snap, State: models.StateOf(counts), Counts: counts, Edges: edges, History: history,
 	})
 }
 
@@ -341,7 +342,7 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request, status mo
 		return
 	}
 
-	if err := h.store.UpdateBlameStatus(r.Context(), id, status); err != nil {
+	if err := handlers.ReviewEdge(r, h.store, h.audit, id, status); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			http.Error(w, "not found", http.StatusNotFound)
 			return
