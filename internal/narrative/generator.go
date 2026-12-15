@@ -74,13 +74,40 @@ func (n *NoopGenerator) Generate(_ context.Context, edge models.BlameEdge) (stri
 	snap := edge.CostSnapshot
 	deploy := edge.DeployEvent
 	return fmt.Sprintf(
-		"Cost for %s increased %.1f%% (%.2f USD → %.2f USD) during the period starting %s. "+
-			"PR #%d (%q by @%s) deployed %s and is the most likely cause "+
-			"with a confidence score of %.0f%%. Review the changes and consider rolling back if the increase was unintended.",
+		"%s spend rose %.0f%% ($%.2f → $%.2f) on %s. "+
+			"%s deployed %s and is the most likely cause, at %.0f%% confidence. "+
+			"Review the change and roll it back if the increase was not intended.",
 		snap.Service, snap.DeltaPct, snap.PrevAmountUSD, snap.AmountUSD,
-		snap.PeriodStart.Format("Jan 2 15:04 UTC"),
-		deploy.PRNumber, deploy.PRTitle, deploy.PRAuthor,
+		snap.PeriodStart.Format("Jan 2"),
+		describeDeploy(deploy),
 		deployTiming(snap.PeriodStart, deploy.OccurredAt),
 		edge.ConfidenceScore*100,
 	), nil
+}
+
+// describeDeploy names a deploy in a sentence without empty placeholders:
+// `PR #847 ("Raise concurrency" by @alice)`, `PR #847`, or `Commit abc1234 to acme/payments`.
+func describeDeploy(d *models.DeployEvent) string {
+	var who string
+	if d.PRAuthor != "" {
+		who = " by @" + d.PRAuthor
+	}
+	switch {
+	case d.PRNumber > 0 && d.PRTitle != "":
+		return fmt.Sprintf("PR #%d (%q%s)", d.PRNumber, d.PRTitle, who)
+	case d.PRNumber > 0:
+		return fmt.Sprintf("PR #%d%s", d.PRNumber, who)
+	}
+	sha := d.CommitSHA
+	if len(sha) > 7 {
+		sha = sha[:7]
+	}
+	if sha == "" {
+		sha = "unknown"
+	}
+	s := "Commit " + sha
+	if d.Repository != "" {
+		s += " to " + d.Repository
+	}
+	return s + who
 }
