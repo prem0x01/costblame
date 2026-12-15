@@ -129,8 +129,8 @@ func TestAnomalies_StateFilterAndTabCounts(t *testing.T) {
 	_ = unblamed
 
 	_, body := get(t, srv.URL+"/anomalies")
-	// Tabs carry exact counts: All 3, Candidates 1, Resolved 1, Unblamed 1, Confirmed 0, Dismissed 0.
-	for label, count := range map[string]string{"All": "3", "Candidates": "1", "Resolved": "1", "Unblamed": "1", "Confirmed": "0", "Dismissed": "0"} {
+	// Tabs carry exact counts: All 3, Needs review 1, Alerted 1, No suspect 1, Confirmed 0, Dismissed 0.
+	for label, count := range map[string]string{"All": "3", "Needs review": "1", "Alerted": "1", "No suspect": "1", "Confirmed": "0", "Dismissed": "0"} {
 		if !strings.Contains(body, label+` <span class="tab-count">`+count+`</span>`) {
 			t.Errorf("tab %q should show count %s", label, count)
 		}
@@ -236,7 +236,7 @@ func TestBlameList_DefaultIncludesPendingAndFiltersByStatus(t *testing.T) {
 	}
 	// Tab counts are exact.
 	_, body = get(t, srv.URL+"/blame")
-	for label, count := range map[string]string{"Active": "2", "Pending": "1", "Resolved": "1", "Confirmed": "0", "Dismissed": "1", "All": "3"} {
+	for label, count := range map[string]string{"Open": "2", "Needs review": "1", "Alerted": "1", "Confirmed": "0", "Dismissed": "1", "All": "3"} {
 		if !strings.Contains(body, label+` <span class="tab-count">`+count+`</span>`) {
 			t.Errorf("blame tab %q should show %s", label, count)
 		}
@@ -305,5 +305,26 @@ func TestDashboard_CountsAreExactBeyondAHundred(t *testing.T) {
 		if !strings.Contains(body, link) {
 			t.Errorf("dashboard is missing the link %s", link)
 		}
+	}
+}
+
+// The overview refreshes itself by fetching "/" and keeping #dashboard-live. htmx
+// passes hx-select down to every link inside, so without hx-disinherit a click
+// on a spike loaded its page and kept nothing of it: a blank screen.
+func TestDashboard_RefreshRegionDoesNotLeakIntoLinks(t *testing.T) {
+	srv, store := newTestServer(t)
+	snap := seedAnomaly(t, store, "AWS Lambda", 0)
+	seedEdge(t, store, snap, "alice", models.BlameStatusPending, 0.5)
+	_, body := get(t, srv.URL+"/")
+	i := strings.Index(body, `id="dashboard-live"`)
+	if i < 0 {
+		t.Fatal("no refresh region")
+	}
+	tag := body[i : i+strings.Index(body[i:], ">")]
+	if !strings.Contains(tag, `hx-disinherit="*"`) {
+		t.Errorf("the refresh region must not pass hx-select to its links: %s", tag)
+	}
+	if !strings.Contains(body, "/anomalies/"+snap.ID.String()) {
+		t.Error("the open spike should link to its page")
 	}
 }

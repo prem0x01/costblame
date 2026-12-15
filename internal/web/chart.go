@@ -3,59 +3,254 @@ package web
 import (
 	"fmt"
 	"html/template"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
-// sparklineWidth/Height/Pad are the fixed viewBox dimensions for the inline
-// cost-history chart rendered on the blame detail page.
+// Charts are plain server-rendered SVG: no chart library, nothing for the CSP to
+// allow, and they draw only the rows the store returned. Every string placed in
+// the SVG is escaped, because deploy references come from webhook payloads.
+
+var esc = template.HTMLEscapeString
+
+// ---- sparkline: the small trend line on spike cards ----
+
 const (
-	sparklineWidth  = 320.0
-	sparklineHeight = 64.0
-	sparklinePad    = 4.0
+	sparkW = 160.0
+	sparkH = 40.0
 )
 
-// sparkline renders an inline animated SVG line chart from real cost
-// snapshot history (as returned by store.CostSnapshotsByService). It
-// normalizes AmountUSD across the series' actual min/max — nothing here is
-// placeholder or synthetic data, only the same rows the store returns.
+// sparkline draws a service's recent spend, ending in the spike. With fewer than
+// two points there is no trend to draw, and it returns nothing.
 func sparkline(snaps []models.CostSnapshot) template.HTML {
 	if len(snaps) < 2 {
-		return template.HTML(`<p class="muted">Not enough history to chart yet.</p>`)
+		return ""
 	}
-
-	minV, maxV := snaps[0].AmountUSD, snaps[0].AmountUSD
+	maxV := 0.0
 	for _, s := range snaps {
-		if s.AmountUSD < minV {
-			minV = s.AmountUSD
-		}
 		if s.AmountUSD > maxV {
 			maxV = s.AmountUSD
 		}
 	}
-	rng := maxV - minV
-	if rng == 0 {
-		rng = 1
+	if maxV == 0 {
+		maxV = 1
 	}
-
-	const innerW = sparklineWidth - 2*sparklinePad
-	const innerH = sparklineHeight - 2*sparklinePad
-	step := innerW / float64(len(snaps)-1)
-
+	step := (sparkW - 4) / float64(len(snaps)-1)
 	pts := make([]string, len(snaps))
-	var lastX, lastY float64
+	var lx, ly float64
 	for i, s := range snaps {
-		x := sparklinePad + step*float64(i)
-		y := sparklinePad + innerH - ((s.AmountUSD-minV)/rng)*innerH
-		pts[i] = fmt.Sprintf("%.2f,%.2f", x, y)
-		lastX, lastY = x, y
+		lx = 2 + step*float64(i)
+		ly = 2 + (sparkH-4)*(1-s.AmountUSD/maxV)
+		pts[i] = fmt.Sprintf("%.1f,%.1f", lx, ly)
+	}
+	line := strings.Join(pts, " ")
+	area := fmt.Sprintf("2,%.1f %s %.1f,%.1f", sparkH, line, lx, sparkH)
+	return template.HTML(fmt.Sprintf(`<svg class="spark" viewBox="0 0 %.0f %.0f" preserveAspectRatio="none" role="img" aria-label="recent spend trend">`+
+		`<polygon class="spark-area" points="%s"/><polyline class="spark-line" points="%s"/><circle class="spark-dot" cx="%.1f" cy="%.1f" r="3"/></svg>`,
+		sparkW, sparkH, area, line, lx, ly))
+}
+
+// ---- costChart: the spend timeline on the spike and suspect pages ----
+
+const (
+	chartW     = 1100.0
+	chartH     = 300.0
+	chartLeft  = 56.0
+	chartRight = 16.0
+	chartTop   = 28.0
+	chartBot   = 30.0
+)
+
+// costChart draws the service's spend over time with its normal level, shades
+// the spike's period, and marks each suspect deploy where it landed (the best
+// suspect first, in the accent colour). With fewer than three periods of history
+// a line would say nothing, so it compares the normal level with the spike.
+func costChart(history []models.CostSnapshot, spike models.CostSnapshot, suspects []models.BlameEdge) template.HTML {
+	pts := withSpike(history, spike)
+	if len(pts) < 3 {
+		return beforeAfter(spike)
 	}
 
-	svg := fmt.Sprintf(`<svg class="sparkline" viewBox="0 0 %.0f %.0f" preserveAspectRatio="none" role="img" aria-label="cost history for this service">
-  <polyline class="sparkline-line" points="%s"></polyline>
-  <circle class="sparkline-dot" cx="%.2f" cy="%.2f" r="3.2"></circle>
-</svg>`, float64(sparklineWidth), float64(sparklineHeight), strings.Join(pts, " "), lastX, lastY)
+	// Time range: the history, widened to show every suspect deploy.
+	x0, x1 := pts[0].PeriodStart, pts[len(pts)-1].PeriodEnd
+	for _, e := range suspects {
+		if e.DeployEvent != nil && e.DeployEvent.OccurredAt.Before(x0) {
+			x0 = e.DeployEvent.OccurredAt.Add(-6 * time.Hour)
+		}
+	}
+	span := x1.Sub(x0).Seconds()
+	if span <= 0 {
+		return beforeAfter(spike)
+	}
+	innerW, innerH := chartW-chartLeft-chartRight, chartH-chartTop-chartBot
+	xAt := func(t time.Time) float64 { return chartLeft + innerW*t.Sub(x0).Seconds()/span }
 
-	return template.HTML(svg)
+	maxV := 0.0
+	for _, p := range pts {
+		if p.AmountUSD > maxV {
+			maxV = p.AmountUSD
+		}
+	}
+	maxV = niceCeil(maxV * 1.1)
+	yAt := func(v float64) float64 { return chartTop + innerH*(1-v/maxV) }
+
+	var b strings.Builder
+	fmt.Fprintf(&b, `<svg class="cost-chart" viewBox="0 0 %.0f %.0f" role="img" aria-label="%s spend over time, with the spike and suspect deploys marked">`,
+		chartW, chartH, esc(spike.Service))
+
+	// Grid and y labels.
+	for i := 0; i <= 3; i++ {
+		v := maxV * float64(i) / 3
+		y := yAt(v)
+		fmt.Fprintf(&b, `<line class="cc-grid" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>`, chartLeft, chartW-chartRight, y, y)
+		fmt.Fprintf(&b, `<text class="cc-axis" x="%.1f" y="%.1f" text-anchor="end">%s</text>`, chartLeft-8, y+4, esc(moneyShort(v)))
+	}
+
+	// The spike's period.
+	sx0, sx1 := xAt(spike.PeriodStart), xAt(spike.PeriodEnd)
+	fmt.Fprintf(&b, `<rect class="cc-spike" x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="4"/>`, sx0, chartTop, sx1-sx0, innerH)
+
+	// Normal level: the median of the periods before the spike.
+	if base, ok := baseline(pts, spike); ok {
+		y := yAt(base)
+		fmt.Fprintf(&b, `<line class="cc-base" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>`, chartLeft, chartW-chartRight, y, y)
+		fmt.Fprintf(&b, `<text class="cc-base-label" x="%.1f" y="%.1f">normal ≈ %s%s</text>`, chartLeft+6, y-6, esc(moneyShort(base)), per(spike.Granularity))
+	}
+
+	// Spend: one point per period, at the period's middle.
+	coords := make([]string, len(pts))
+	var lastX, lastY float64
+	for i, p := range pts {
+		mid := p.PeriodStart.Add(p.PeriodEnd.Sub(p.PeriodStart) / 2)
+		lastX, lastY = xAt(mid), yAt(p.AmountUSD)
+		coords[i] = fmt.Sprintf("%.1f,%.1f", lastX, lastY)
+	}
+	firstX, _, _ := strings.Cut(coords[0], ",")
+	bottom := chartTop + innerH
+	fmt.Fprintf(&b, `<polygon class="cc-area" points="%s,%.1f %s %.1f,%.1f"/>`, firstX, bottom, strings.Join(coords, " "), lastX, bottom)
+	fmt.Fprintf(&b, `<polyline class="cc-line" points="%s"/>`, strings.Join(coords, " "))
+	fmt.Fprintf(&b, `<circle class="cc-peak" cx="%.1f" cy="%.1f" r="4.5"/>`, lastX, lastY)
+
+	// Suspect deploys, worst first so the best one is drawn on top.
+	for i := len(suspects) - 1; i >= 0; i-- {
+		e := suspects[i]
+		if e.DeployEvent == nil || e.Status == models.BlameStatusDismissed {
+			continue
+		}
+		x := xAt(e.DeployEvent.OccurredAt)
+		title := esc(deployRef(e.DeployEvent) + " " + deployTitle(e.DeployEvent))
+		if i != 0 {
+			// Only the best suspect is labelled: nearby deploys would overlap.
+			fmt.Fprintf(&b, `<g class="cc-deploy"><title>%s</title><line x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/><circle cx="%.1f" cy="%.1f" r="3.5"/></g>`,
+				title, x, x, chartTop, bottom, x, chartTop)
+			continue
+		}
+		anchor := "middle"
+		if x > chartW-chartRight-40 {
+			anchor = "end"
+		}
+		fmt.Fprintf(&b, `<g class="cc-deploy cc-deploy-top"><title>%s</title><line x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/><circle cx="%.1f" cy="%.1f" r="4.5"/><text x="%.1f" y="%.1f" text-anchor="%s">%s</text></g>`,
+			title, x, x, chartTop, bottom, x, chartTop, x, chartTop-10, anchor, esc(deployRef(e.DeployEvent)))
+	}
+
+	// X labels: first, middle and last period.
+	for _, i := range []int{0, len(pts) / 2, len(pts) - 1} {
+		p := pts[i]
+		mid := p.PeriodStart.Add(p.PeriodEnd.Sub(p.PeriodStart) / 2)
+		anchor := "middle"
+		if i == 0 {
+			anchor = "start"
+		} else if i == len(pts)-1 {
+			anchor = "end"
+		}
+		fmt.Fprintf(&b, `<text class="cc-axis" x="%.1f" y="%.1f" text-anchor="%s">%s</text>`, xAt(mid), chartH-8, anchor, esc(p.PeriodStart.UTC().Format("Jan 2")))
+	}
+	b.WriteString(`</svg>`)
+	return template.HTML(b.String())
+}
+
+// beforeAfter is the chart for a spike without enough history for a line: two
+// bars, the normal level and the spike.
+func beforeAfter(s models.CostSnapshot) template.HTML {
+	maxV := s.AmountUSD
+	if s.PrevAmountUSD > maxV {
+		maxV = s.PrevAmountUSD
+	}
+	if maxV <= 0 {
+		return template.HTML(`<p class="muted">No spend recorded for this period.</p>`)
+	}
+	bar := func(label, cls string, v float64) string {
+		return fmt.Sprintf(`<div class="ba-row"><span class="ba-label">%s</span><span class="ba-track"><span class="ba-bar %s" style="width:%s"></span></span><span class="ba-value">%s%s</span></div>`,
+			label, cls, scoreWidth(v/maxV), esc(money(v)), per(s.Granularity))
+	}
+	return template.HTML(`<div class="before-after">` +
+		bar("Before", "ba-before", s.PrevAmountUSD) + bar("Spike", "ba-spike", s.AmountUSD) +
+		`<p class="ba-note">A timeline appears after a few more days of data.</p></div>`)
+}
+
+// withSpike returns history sorted by time with the spike in it exactly once.
+func withSpike(history []models.CostSnapshot, spike models.CostSnapshot) []models.CostSnapshot {
+	out := make([]models.CostSnapshot, 0, len(history)+1)
+	seen := false
+	for _, h := range history {
+		if h.Granularity != spike.Granularity {
+			continue
+		}
+		if h.ID == spike.ID || h.PeriodStart.Equal(spike.PeriodStart) {
+			if seen {
+				continue
+			}
+			seen = true
+			h = spike
+		}
+		out = append(out, h)
+	}
+	if !seen && spike.AmountUSD > 0 {
+		out = append(out, spike)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PeriodStart.Before(out[j].PeriodStart) })
+	return out
+}
+
+// baseline is the median spend of the periods before the spike.
+func baseline(pts []models.CostSnapshot, spike models.CostSnapshot) (float64, bool) {
+	var vals []float64
+	for _, p := range pts {
+		if p.PeriodStart.Before(spike.PeriodStart) {
+			vals = append(vals, p.AmountUSD)
+		}
+	}
+	if len(vals) < 2 {
+		return 0, false
+	}
+	sort.Float64s(vals)
+	m := len(vals) / 2
+	if len(vals)%2 == 1 {
+		return vals[m], true
+	}
+	return (vals[m-1] + vals[m]) / 2, true
+}
+
+// niceCeil rounds up to 1, 2, 2.5 or 5 times a power of ten, so axis labels are
+// round numbers.
+func niceCeil(v float64) float64 {
+	if v <= 0 {
+		return 1
+	}
+	p := 1.0
+	for p*10 <= v {
+		p *= 10
+	}
+	for p > v {
+		p /= 10
+	}
+	for _, m := range []float64{1, 2, 2.5, 5, 10} {
+		if m*p >= v {
+			return m * p
+		}
+	}
+	return 10 * p
 }

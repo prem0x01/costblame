@@ -1,37 +1,71 @@
 {{define "content"}}
+{{$a := .Anomaly}}
+<div class="crumbs"><a href="/anomalies">Spikes</a><span>/</span><span>{{$a.Service}}</span></div>
 <div class="page-head">
-  <h1>{{.Anomaly.Service}} cost spike</h1>
-  <p class="page-subtitle">
-    {{money .Anomaly.AmountUSD}} (was {{money .Anomaly.PrevAmountUSD}}, {{signedPct .Anomaly.DeltaPct}}) &middot;
-    period starting {{.Anomaly.PeriodStart.Format "Jan 2 15:04 UTC"}} &middot;
-    {{template "state_badge.html" .State}}
-  </p>
-</div>
-
-<div class="detail-section">
-  <div class="chart-wrap">
-    <h2 class="chart-title">{{.Anomaly.Service}} &middot; last {{len .History}} periods</h2>
-    {{sparkline .History}}
+  <div>
+    <h1 style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap"><span class="sev sev-{{severity $a}}"></span>{{$a.Service}} {{template "state_badge.html" .State}}</h1>
+    <p class="page-subtitle">Spend spiked on {{day $a.PeriodStart $a.Granularity}}{{if $a.Region}} in {{$a.Region}}{{end}}. {{if .Edges}}{{len .Edges}} deploy{{if gt (len .Edges) 1}}s{{end}} landed close enough to suspect.{{else}}No deploy landed close enough to suspect.{{end}}</p>
   </div>
 </div>
 
-<div class="detail-section">
-  <h2>Candidate deploys</h2>
+<div class="card hero-figures">
+  <div>
+    <div class="label">Extra spend</div>
+    <div class="value up">{{signedMoney $a.DeltaUSD}}<small>{{per $a.Granularity}}</small></div>
+    <div class="sub">{{signedPct $a.DeltaPct}} on normal</div>
+  </div>
+  <div>
+    <div class="label">If it continues</div>
+    <div class="value">≈ {{moneyShort (monthly $a)}}<small>/month</small></div>
+    <div class="sub">projected over 30 days</div>
+  </div>
+  <div>
+    <div class="label">Spend that {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}}</div>
+    <div class="value">{{money $a.AmountUSD}}</div>
+    <div class="sub">was {{money $a.PrevAmountUSD}}{{if .Baseline}} · normal ≈ {{money .Baseline}}{{end}}</div>
+  </div>
+  <div>
+    <div class="label">How unusual</div>
+    <div class="value">{{printf "%.1f" $a.AnomalyScore}}<small>×</small></div>
+    <div class="sub">its usual day-to-day swing</div>
+  </div>
+</div>
+
+<div class="card chart-panel">
+  <div class="section-head">
+    <h2>Spend over time</h2>
+    <div class="legend">
+      <span><i class="l-spend"></i>Spend</span>
+      <span><i class="l-base"></i>Normal</span>
+      <span><i class="l-spike"></i>Spike</span>
+      {{if .Edges}}<span><i class="l-deploy"></i>Suspect deploy</span>{{end}}
+    </div>
+  </div>
+  {{costChart .History $a .Edges}}
+</div>
+
+<section class="section">
+  <div class="section-head">
+    <div>
+      <h2>Candidate deploys</h2>
+      {{if .Edges}}<p class="muted">Ranked by confidence. {{if .Counts.Pending}}{{.Counts.Pending}} still need a decision. {{end}}Confirm the one that caused this; dismiss the rest. Your answers sharpen future matches.</p>{{end}}
+    </div>
+  </div>
   {{if not .Edges}}
     <div class="empty-state">
-      <p>No candidate deploys.</p>
-      <p class="muted">No deploy in the lookback window scored high enough to keep. Either nothing was deployed, deploy events weren't received (check <a class="plain" href="/setup">Setup</a>), or none looked related to this service — a deploy needs a service match to rank well.</p>
+      <p>No candidate deploys</p>
+      <p class="muted">No deploy in the 72 hours before this spike looked related. Either nothing shipped, deploys aren't reaching costblame (check <a class="plain" href="/setup">Integrations</a>), or the change wasn't tied to this service. A deploy needs to touch the service to rank well.</p>
     </div>
   {{else}}
-    <p class="muted">Ranked by confidence. {{if .Counts.Pending}}{{.Counts.Pending}} still need a decision. {{end}}Confirm the deploy that really caused this and dismiss the ones that didn't — your verdicts sharpen future scoring.</p>
-    <table>
-      <thead>
-        <tr><th>Service</th><th>Delta</th><th>Score</th><th>PR</th><th>Author</th><th>Status</th><th>Deployed</th><th></th></tr>
-      </thead>
-      <tbody>
-        {{range .Edges}}{{template "blame_row.html" .}}{{end}}
-      </tbody>
-    </table>
+    <div class="suspects">
+      {{range .Suspects}}{{template "suspect_card.html" .}}{{end}}
+    </div>
+    {{if .NoPRData}}
+    <div class="hint-bar">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v5M12 8v.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      <span>These deploys have no pull request or author yet. <a href="/setup/deploys">Add a GitHub token</a> to see who shipped what and which files changed.</span>
+    </div>
+    {{end}}
   {{end}}
-</div>
+</section>
 {{end}}

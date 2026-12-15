@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/prem0x01/costblame/pkg/models"
 )
 
 //go:embed templates static
@@ -19,10 +21,40 @@ var assets embed.FS
 // Arithmetic/formatting is done here rather than in templates so page and
 // partial templates share identical output.
 var funcMap = template.FuncMap{
-	"pct":       func(f float64) string { return fmt.Sprintf("%.0f%%", f*100) },
-	"signedPct": func(f float64) string { return fmt.Sprintf("%+.1f%%", f) },
-	"money":     func(f float64) string { return fmt.Sprintf("$%.2f", f) },
-	"sparkline": sparkline,
+	"pct":             func(f float64) string { return fmt.Sprintf("%.0f%%", f*100) },
+	"signedPct":       func(f float64) string { return fmt.Sprintf("%+.0f%%", f) },
+	"money":           money,
+	"signedMoney":     signedMoney,
+	"moneyShort":      moneyShort,
+	"per":             per,
+	"monthly":         monthly,
+	"severity":        severity,
+	"confidence":      confidence,
+	"confidenceLabel": confidenceLabel,
+	"statusLabel":     statusLabel,
+	"stateLabel":      stateLabel,
+	"factorLabel":     factorLabel,
+	"evidence":        evidence,
+	"deployTitle":     deployTitle,
+	"deployRef":       deployRef,
+	"initials":        initials,
+	"avatarHue":       avatarHue,
+	"lead":            lead,
+	"ago":             ago,
+	"day":             day,
+	"scoreWidth":      scoreWidth,
+	"sparkline":       sparkline,
+	"costChart":       costChart,
+	"shortSHA":        shortSHA,
+	"add":             func(a, b int) int { return a + b },
+	"lower":           strings.ToLower,
+	// slice1 wraps one edge in a slice, for charts that take a list of suspects.
+	"slice1": func(e *models.BlameEdge) []models.BlameEdge {
+		if e == nil {
+			return nil
+		}
+		return []models.BlameEdge{*e}
+	},
 	// dict builds a map for passing several values to a sub-template.
 	"dict": func(kv ...any) map[string]any {
 		m := make(map[string]any, len(kv)/2)
@@ -45,13 +77,6 @@ var funcMap = template.FuncMap{
 			return "never"
 		}
 		return t.UTC().Format("Jan 2 15:04 UTC")
-	},
-	// shortSHA shortens a commit SHA for display.
-	"shortSHA": func(sha string) string {
-		if len(sha) > 7 {
-			return sha[:7]
-		}
-		return sha
 	},
 }
 

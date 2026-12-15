@@ -1,0 +1,7 @@
+{{/* Small shared pieces. */}}
+
+{{define "avatar"}}{{if and . .PRAuthor}}<span class="avatar" style="--h:{{avatarHue .PRAuthor}}" title="@{{.PRAuthor}}">{{initials .PRAuthor}}</span>{{else}}<span class="avatar unknown" title="author unknown">?</span>{{end}}{{end}}
+
+{{define "confidence"}}<span class="conf conf-{{confidence .}}" title="{{confidenceLabel .}}"><span class="conf-meter"><span style="width:{{scoreWidth .}}"></span></span><span class="conf-value">{{pct .}}</span></span>{{end}}
+
+{{define "status_label"}}<span class="badge badge-{{.}}">{{statusLabel .}}</span>{{end}}

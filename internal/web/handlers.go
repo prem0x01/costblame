@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +26,9 @@ const (
 	blameListLimit   = 50
 	anomalyListLimit = 50
 	dashboardRecent  = 5
+	dashboardSpikes  = 6   // spike cards on the overview
+	openSpikesScan   = 500 // open spikes summed for the overview's dollar figure
+	sparkLookback    = 10 * 24 * time.Hour
 )
 
 // tab is one choice in a filter bar. Count is the number of rows behind it.
@@ -45,11 +49,68 @@ type dashboardData struct {
 	Confirmed  int
 	Recent     []models.BlameEdge
 	Banner     *setupBanner // shown until the required setup steps are done
+
+	// Open spikes: unreviewed, alerted, or with no suspect at all.
+	Open        []spikeCard
+	OpenCount   int
+	ExtraPerDay float64 // extra spend across every open spike, per day
+	ExtraMonth  float64 // the same, projected over 30 days if it continues
+}
+
+// spikeCard is one open spike on the overview: the spike, its best suspect and
+// its recent spend for the trend line.
+type spikeCard struct {
+	Spike    models.AnomalySummary
+	Top      *models.BlameEdge // best suspect not dismissed; nil if none
+	Suspects int
+	History  []models.CostSnapshot
+}
+
+// openStates are the spike states someone may still need to act on.
+var openStates = []models.AnomalyState{models.AnomalyStateCandidates, models.AnomalyStateResolved, models.AnomalyStateUnblamed}
+
+// openSpikes lists the open spikes, sums their extra spend and builds cards for
+// the newest few.
+func (h *Handler) openSpikes(r *http.Request) (cards []spikeCard, count int, perDay, month float64, err error) {
+	open, err := h.store.ListAnomalies(r.Context(), models.AnomalyFilter{States: openStates, Limit: openSpikesScan})
+	if err != nil {
+		return nil, 0, 0, 0, err
+	}
+	for _, a := range open {
+		d := a.DeltaUSD
+		if a.Granularity == models.GranularityHourly {
+			d *= 24
+		}
+		if d > 0 {
+			perDay += d
+			month += monthly(a.CostSnapshot)
+		}
+	}
+	for i, a := range open {
+		if i == dashboardSpikes {
+			break
+		}
+		c := spikeCard{Spike: a, Suspects: a.Edges.Total()}
+		if edges, err := h.store.BlameEdgesBySnapshot(r.Context(), a.ID); err == nil {
+			for j := range edges {
+				if edges[j].Status != models.BlameStatusDismissed {
+					c.Top = &edges[j]
+					break
+				}
+			}
+		}
+		if hist, err := h.store.CostSnapshotsByService(r.Context(), a.Service, a.PeriodStart.Add(-sparkLookback), a.PeriodEnd); err == nil {
+			c.History = withSpike(hist, a.CostSnapshot)
+		}
+		cards = append(cards, c)
+	}
+	return cards, len(open), perDay, month, nil
 }
 
 // setupBanner nudges the user towards the next setup step.
 type setupBanner struct {
 	Done, Total int
+	Steps       []int // 0..Total-1, for the progress pips
 	Label       string
 	URL         string
 	CanEdit     bool
@@ -66,7 +127,7 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 			if st.Cost.Connected() {
 				label, url = "Connect where you deploy", "/setup/deploys"
 			}
-			banner = &setupBanner{Done: st.RequiredDone(), Total: 2, Label: label, URL: url, CanEdit: h.canEdit(r)}
+			banner = &setupBanner{Done: st.RequiredDone(), Total: 2, Steps: []int{0, 1}, Label: label, URL: url, CanEdit: h.canEdit(r)}
 		}
 	} else if !h.status.Ready() {
 		http.Redirect(w, r, "/setup", http.StatusFound)
@@ -89,14 +150,24 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cards, openCount, perDay, month, err := h.openSpikes(r)
+	if err != nil {
+		http.Error(w, "fetching open spikes", http.StatusInternalServerError)
+		return
+	}
+
 	h.templates.renderPage(w, "dashboard.html", dashboardData{
-		pageBase:   h.base(r, "dashboard"),
-		Unblamed:   anomalyCounts[models.AnomalyStateUnblamed],
-		Candidates: anomalyCounts[models.AnomalyStateCandidates],
-		Resolved:   edgeCounts[models.BlameStatusResolved],
-		Confirmed:  edgeCounts[models.BlameStatusConfirmed],
-		Recent:     recent,
-		Banner:     banner,
+		pageBase:    h.base(r, "dashboard"),
+		Unblamed:    anomalyCounts[models.AnomalyStateUnblamed],
+		Candidates:  anomalyCounts[models.AnomalyStateCandidates],
+		Resolved:    edgeCounts[models.BlameStatusResolved],
+		Confirmed:   edgeCounts[models.BlameStatusConfirmed],
+		Recent:      recent,
+		Banner:      banner,
+		Open:        cards,
+		OpenCount:   openCount,
+		ExtraPerDay: perDay,
+		ExtraMonth:  month,
 	})
 }
 
@@ -113,7 +184,7 @@ type blameListData struct {
 // except dismissed, and deliberately includes pending: those candidates are what
 // most anomalies end up with and they are the ones needing a human.
 var blameTabs = []struct{ Value, Label string }{
-	{"active", "Active"}, {"pending", "Pending"}, {"resolved", "Resolved"},
+	{"active", "Open"}, {"pending", "Needs review"}, {"resolved", "Alerted"},
 	{"confirmed", "Confirmed"}, {"dismissed", "Dismissed"}, {"all", "All"},
 }
 
@@ -228,9 +299,9 @@ var anomalyTabs = []struct {
 	State        models.AnomalyState
 }{
 	{"all", "All", ""},
-	{"candidates", "Candidates", models.AnomalyStateCandidates},
-	{"resolved", "Resolved", models.AnomalyStateResolved},
-	{"unblamed", "Unblamed", models.AnomalyStateUnblamed},
+	{"candidates", "Needs review", models.AnomalyStateCandidates},
+	{"resolved", "Alerted", models.AnomalyStateResolved},
+	{"unblamed", "No suspect", models.AnomalyStateUnblamed},
 	{"confirmed", "Confirmed", models.AnomalyStateConfirmed},
 	{"dismissed", "Dismissed", models.AnomalyStateDismissed},
 }
@@ -286,11 +357,14 @@ func (h *Handler) AnomalyList(w http.ResponseWriter, r *http.Request) {
 // anomalyDetailData backs templates/pages/anomaly_detail.html.
 type anomalyDetailData struct {
 	pageBase
-	Anomaly *models.CostSnapshot
-	State   models.AnomalyState
-	Counts  models.EdgeCounts
-	Edges   []models.BlameEdge // every candidate, best first
-	History []models.CostSnapshot
+	Anomaly  *models.CostSnapshot
+	State    models.AnomalyState
+	Counts   models.EdgeCounts
+	Edges    []models.BlameEdge // every candidate, best first
+	Suspects []suspectView      // the same, ranked for the cards
+	History  []models.CostSnapshot
+	Baseline float64 // median spend before the spike; 0 when unknown
+	NoPRData bool    // no suspect carries PR details: suggest a GitHub token
 }
 
 // AnomalyDetail handles GET /anomalies/{id}: the anomaly, how it stands, and
@@ -336,8 +410,23 @@ func (h *Handler) AnomalyDetail(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("web: fetching cost history for the anomaly chart", "service", snap.Service, "err", err)
 	}
 
+	suspects := make([]suspectView, len(edges))
+	noPR := len(edges) > 0
+	for i, e := range edges {
+		if e.CostSnapshot == nil {
+			e.CostSnapshot = snap
+		}
+		suspects[i] = suspectView{Edge: e, Rank: i}
+		if e.DeployEvent != nil && (e.DeployEvent.PRNumber > 0 || e.DeployEvent.PRAuthor != "") {
+			noPR = false
+		}
+	}
+	history = withSpike(history, *snap)
+	base, _ := baseline(history, *snap)
+
 	h.templates.renderPage(w, "anomaly_detail.html", anomalyDetailData{
-		pageBase: h.base(r, "anomalies"), Anomaly: snap, State: models.StateOf(counts), Counts: counts, Edges: edges, History: history,
+		pageBase: h.base(r, "anomalies"), Anomaly: snap, State: models.StateOf(counts), Counts: counts, Edges: edges,
+		Suspects: suspects, History: history, Baseline: base, NoPRData: noPR,
 	})
 }
 
@@ -376,9 +465,31 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request, status mo
 		return
 	}
 
-	if r.FormValue("view") == "badge" {
+	switch r.FormValue("view") {
+	case "badge":
 		h.templates.renderPartial(w, "status_badge.html", edge)
-		return
+	case "card":
+		h.templates.renderPartial(w, "suspect_card.html", suspectView{Edge: *edge, Rank: atoiDefault(r.FormValue("rank"), 0)})
+	case "refresh":
+		// The overview's figures all move with one verdict: reload it.
+		w.Header().Set("HX-Refresh", "true")
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		h.templates.renderPartial(w, "blame_row.html", edge)
 	}
-	h.templates.renderPartial(w, "blame_row.html", edge)
+}
+
+// suspectView is one suspect card: the edge and its rank among the spike's
+// suspects (0 is the most likely).
+type suspectView struct {
+	Edge models.BlameEdge
+	Rank int
+}
+
+func atoiDefault(s string, def int) int {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 {
+		return def
+	}
+	return n
 }

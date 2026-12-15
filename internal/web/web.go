@@ -10,6 +10,7 @@ import (
 	"github.com/prem0x01/costblame/internal/api/handlers"
 	"github.com/prem0x01/costblame/internal/auth"
 	"github.com/prem0x01/costblame/internal/settings"
+	"github.com/prem0x01/costblame/pkg/models"
 )
 
 // Handler serves the costblame HTML UI.
@@ -61,6 +62,9 @@ type pageBase struct {
 	Status  SystemStatus
 	User    *auth.User // the signed-in user; nil without accounts
 	IsAdmin bool
+	// NeedsReview counts spikes whose suspects nobody has acted on yet, shown
+	// next to Spikes in the sidebar.
+	NeedsReview int
 }
 
 // base builds the fields every page needs, including who is signed in so the
@@ -69,6 +73,9 @@ func (h *Handler) base(r *http.Request, active string) pageBase {
 	b := pageBase{Active: active, Status: h.systemStatus(r.Context())}
 	if id := auth.FromContext(r.Context()); id != nil && id.User != nil {
 		b.User, b.IsAdmin = id.User, id.IsAdmin()
+	}
+	if counts, err := h.store.AnomalyStateCounts(r.Context()); err == nil {
+		b.NeedsReview = counts[models.AnomalyStateCandidates] + counts[models.AnomalyStateResolved]
 	}
 	return b
 }

@@ -1,7 +1,9 @@
 {{define "content"}}
 <div class="page-head">
-  <h1>Blame edges</h1>
-  <p class="page-subtitle">Every cost anomaly costblame has matched to a candidate deploy, newest first. <strong>Pending</strong> candidates scored below the alert threshold but may still be right; <strong>resolved</strong> ones triggered an alert. Confirm the ones that are right, dismiss the ones that aren't — that feedback improves future scoring.</p>
+  <div>
+    <h1>Suspects</h1>
+    <p class="page-subtitle">Deploys that landed shortly before a spike, scored on timing, the service they touched, team tags and past confirmations. Confirm the right ones; dismiss the rest.</p>
+  </div>
 </div>
 
 {{template "filter_tabs.html" .Tabs}}
@@ -9,26 +11,28 @@
 {{if not .Edges}}
   <div class="empty-state">
     {{if eq .Selected "active"}}
-      <p>No blame edges yet.</p>
+      <p>No suspects yet</p>
       {{if not .Status.Ready}}
-        <p class="muted">This is expected — costblame needs both a cost source and a deploy source connected before it can correlate anything. <a class="plain" href="/">See what's left to set up &rarr;</a></p>
+        <p class="muted">costblame needs your cloud bill and your deploys connected before it can match one to the other. <a class="plain" href="/setup">See what's left &rarr;</a></p>
       {{else}}
-        <p class="muted">Nothing to correlate right now. As soon as a cost anomaly and a nearby deploy are both recorded, a scored blame edge shows up here — usually within a minute.</p>
+        <p class="muted">Nothing to match right now. When a spike follows a deploy, the deploy shows up here within a minute.</p>
       {{end}}
     {{else}}
-      <p>No {{.Selected}} blame edges.</p>
-      <p class="muted"><a class="plain" href="/blame?status=active">Show active blame edges &rarr;</a></p>
+      <p>No {{.Selected}} suspects</p>
+      <p class="muted"><a class="plain" href="/blame?status=active">Show open suspects &rarr;</a></p>
     {{end}}
   </div>
 {{else}}
+<div class="table-wrap">
 <table>
   <thead>
-    <tr><th>Service</th><th>Delta</th><th>Score</th><th>PR</th><th>Author</th><th>Status</th><th>Deployed</th><th></th></tr>
+    <tr><th>Deploy</th><th>Spike</th><th>Author</th><th>Confidence</th><th>Status</th><th>Deployed</th><th></th></tr>
   </thead>
   <tbody>
     {{range .Edges}}{{template "blame_row.html" .}}{{end}}
   </tbody>
 </table>
-{{if gt .Matching (len .Edges)}}<p class="muted">Showing the newest {{len .Edges}} of {{.Matching}}.</p>{{end}}
+</div>
+{{if gt .Matching (len .Edges)}}<p class="muted" style="margin-top:.75rem">Showing the newest {{len .Edges}} of {{.Matching}}.</p>{{end}}
 {{end}}
 {{end}}

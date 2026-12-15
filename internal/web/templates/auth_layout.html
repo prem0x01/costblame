@@ -7,12 +7,8 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="auth-body">
-  <div class="bg-orbs" aria-hidden="true">
-    <span class="orb orb-a"></span>
-    <span class="orb orb-b"></span>
-  </div>
   <main class="auth-card">
-    <div class="auth-brand"><span class="wordmark">costblame</span><span class="tagline">blame the deploy behind the spike</span></div>
+    <div class="auth-brand">{{template "logo" 34}}<div class="sidebar-brand-text"><span class="wordmark">costblame</span><span class="tagline">git blame for your cloud bill</span></div></div>
     {{template "content" .}}
   </main>
 </body>
