@@ -42,6 +42,7 @@ func main() {
 		reportCmd(),
 		tuiCmd(),
 		userCmd(),
+		demoCmd(),
 	)
 
 	if err := root.Execute(); err != nil {
