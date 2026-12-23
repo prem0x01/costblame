@@ -69,7 +69,7 @@ func TestDemo_IsSeparateFromTheRealWorkspace(t *testing.T) {
 func TestDemo_NeedsSignIn(t *testing.T) {
 	s := newSetupStack(t, nil)
 	s.setup()
-	for _, p := range []string{"/demo", "/demo/anomalies", "/demo/deploys", "/guide", "/deploys"} {
+	for _, p := range []string{"/demo", "/demo/anomalies", "/demo/deploys", "/demo/jump", "/guide", "/deploys", "/jump"} {
 		resp, _ := s.do(s.client(), "GET", p, nil, nil)
 		wantStatus(t, "anonymous GET "+p, resp, 303)
 	}

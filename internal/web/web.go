@@ -155,6 +155,7 @@ func (h *Handler) pageRoutes() []pageRoute {
 		{"GET", "/anomalies", h.AnomalyList},
 		{"GET", "/anomalies/{id}", h.AnomalyDetail},
 		{"GET", "/deploys", h.Deploys},
+		{"GET", "/jump", h.Jump},
 	}
 }
 

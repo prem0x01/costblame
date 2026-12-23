@@ -32,6 +32,7 @@ type homeData struct {
 	Checked   time.Time // last successful look at the bill; zero if unknown
 
 	Spend *spendView // nil until there is spend to show
+	Field *fieldView // the same days by service; nil until there are enough of them
 
 	Total      int // spikes ever flagged
 	Unblamed   int
@@ -204,9 +205,13 @@ func newSpendView(rows []models.ServiceDay) *spendView {
 	return v
 }
 
+// spendRows is each service's spend per day over the last 30 days.
+func (h *Handler) spendRows(r *http.Request) ([]models.ServiceDay, error) {
+	return h.store.SpendSince(r.Context(), time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -spendDays))
+}
+
 func (h *Handler) spend(r *http.Request) (*spendView, error) {
-	from := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -spendDays)
-	rows, err := h.store.SpendSince(r.Context(), from)
+	rows, err := h.spendRows(r)
 	if err != nil {
 		return nil, err
 	}
@@ -281,11 +286,12 @@ func (h *Handler) Home(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "counting suspects", http.StatusInternalServerError)
 		return
 	}
-	spend, err := h.spend(r)
+	rows, err := h.spendRows(r)
 	if err != nil {
 		http.Error(w, "reading spend", http.StatusInternalServerError)
 		return
 	}
+	spend := newSpendView(rows)
 	d := homeData{
 		pageBase:   h.base(r, "home"),
 		Spend:      spend,
@@ -301,6 +307,7 @@ func (h *Handler) Home(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "fetching open spikes", http.StatusInternalServerError)
 		return
 	}
+	d.Field = newField(rows, d.Open)
 
 	if h.setup != nil {
 		st := h.setup.Status(r.Context())

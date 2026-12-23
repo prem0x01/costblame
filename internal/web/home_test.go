@@ -66,3 +66,18 @@ func TestGuide_Renders(t *testing.T) {
 		t.Errorf("guide: status %d", code)
 	}
 }
+
+func TestJump_ListsSpikesAndSuspects(t *testing.T) {
+	srv, store := newTestServer(t)
+	if code, body := get(t, srv.URL+"/jump"); code != 200 || strings.TrimSpace(body) != "[]" {
+		t.Errorf("an empty install should give an empty list, got %d %s", code, body)
+	}
+	snap := seedAnomaly(t, store, "AWS Lambda", 0)
+	seedEdge(t, store, snap, "alice", models.BlameStatusPending, 0.4)
+	_, body := get(t, srv.URL+"/jump")
+	for _, want := range []string{`"/anomalies/` + snap.ID.String(), "AWS Lambda", "@alice", `"/blame/`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the jump list is missing %q: %s", want, body)
+		}
+	}
+}

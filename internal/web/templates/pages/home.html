@@ -4,27 +4,34 @@
      hx-trigger="every 15s" hx-disinherit="*">
 
 {{if .Fresh}}
-  <div class="page-head">
-    <h1>Find out which deploy raised your cloud bill</h1>
-    <p class="page-subtitle">{{if .Guide.CanEdit}}Connect two things, and costblame watches on its own from then on.{{else}}An administrator needs to finish setting up costblame. Here is where it stands.{{end}}</p>
+  <div class="stage stage-idle">
+    <canvas class="live-field" data-live="calm" aria-hidden="true"></canvas>
+    <div class="page-head">
+      <h1 class="display">Find out which deploy raised your cloud bill</h1>
+      <p class="page-subtitle">{{if .Guide.CanEdit}}Connect two things, and costblame watches on its own from then on.{{else}}An administrator needs to finish setting up costblame. Here is where it stands.{{end}}</p>
+    </div>
   </div>
   {{template "setup_guide" .Guide}}
   {{if .HasDemo}}<p>Want to see it working first? <a class="plain" href="/demo">Open the demo workspace</a>, a made-up company with a month of spend and a few spikes.</p>{{end}}
 {{else}}
 
-  <div class="page-head">
-    <div>
-      {{if .OpenCount}}
-      <h1>{{.OpenCount}} open spike{{if ne .OpenCount 1}}s{{end}}, adding about {{moneyShort .ExtraPerDay}} a day</h1>
-      <p class="page-subtitle">That is {{moneyShort .ExtraMonth}} over 30 days if nothing changes.</p>
-      {{else if .Status.HasCostSource}}
-      <h1>No open spikes</h1>
-      <p class="page-subtitle">{{if .Total}}Every spike so far has been dealt with.{{else}}Every service is costing about what it normally does.{{end}}</p>
-      {{else}}
-      <h1>Home</h1>
-      {{end}}
+  <div class="stage">
+    <div class="page-head">
+      <div>
+        {{if .OpenCount}}
+        <h1 class="hero"><span class="hero-num" data-roll="extra">{{moneyShort .ExtraPerDay}}</span> <span class="hero-text">a day in extra spend, from {{.OpenCount}} open spike{{if ne .OpenCount 1}}s{{end}}</span></h1>
+        <p class="page-subtitle">That is {{moneyShort .ExtraMonth}} over 30 days if nothing changes.</p>
+        {{else if .Status.HasCostSource}}
+        <h1 class="display">No open spikes</h1>
+        <p class="page-subtitle">{{if .Total}}Every spike so far has been dealt with.{{else}}Every service is costing about what it normally does.{{end}}</p>
+        {{else}}
+        <h1>Home</h1>
+        {{end}}
+      </div>
+      {{if not .Demo}}{{if not .Checked.IsZero}}<span class="checked">Bill checked {{ago .Checked}}</span>{{end}}{{end}}
     </div>
-    {{if not .Demo}}{{if not .Checked.IsZero}}<span class="checked">Bill checked {{ago .Checked}}</span>{{end}}{{end}}
+    {{if .Field}}{{thermalField .Field (link "/anomalies")}}
+    <p class="field-key"><span class="key-bar"></span>Each line is a service against its own normal day, over the last {{.Field.Slots}} days. The higher and hotter it gets, the further above normal it cost.</p>{{end}}
   </div>
 
   {{if .CostError}}
@@ -36,8 +43,7 @@
 
   {{with .Guide}}{{template "setup_guide" .}}{{end}}
 
-  {{if .Spend}}{{template "spend_chart" .Spend}}
-  {{else if and (not .Total) (not .Guide)}}
+  {{if and (not .Spend) (not .Total) (not .Guide)}}
   <div class="empty-state">
     <p>Waiting for your first spend data</p>
     <p class="muted">The connection works, but AWS hasn't returned any spend yet. A new account or a newly enabled Cost Explorer can take up to 24 hours.</p>
@@ -67,7 +73,7 @@
   </section>
   {{end}}
 
-  {{if .Spend}}{{template "spend_services" .Spend}}{{end}}
+  {{if .Spend}}{{template "spend_chart" .Spend}}{{template "spend_services" .Spend}}{{end}}
 {{end}}
 </div>
 {{end}}
@@ -95,7 +101,7 @@
 {{end}}
 
 {{define "spend_chart"}}
-<section>
+<section class="section">
   <dl class="figures">
     <div><dt>Last {{len .Days}} day{{if ne (len .Days) 1}}s{{end}}</dt><dd>{{money .Total}}</dd></div>
     <div><dt>Average day</dt><dd>{{money .PerDay}}</dd></div>
@@ -105,7 +111,7 @@
     <h2>Daily spend</h2>
     {{if .AnySpike}}<div class="legend"><span><i class="l-bar"></i>Normal day</span><span><i class="l-bar spike"></i>Day with a spike</span></div>{{end}}
   </div>
-  <div class="chart-scroll">{{spendChart .}}</div>
+  {{spendChart .}}
   <details class="more" id="spend-days{{link "-table"}}" hx-preserve><summary>Show as a table</summary>
     <table class="compact"><thead><tr><th>Day</th><th class="right">Spend</th><th>Spikes</th></tr></thead><tbody>
     {{range .Days}}<tr><td>{{day .Day "DAILY"}}</td><td class="right num">{{money .USD}}</td><td>{{join .Spikes ", "}}</td></tr>{{end}}
@@ -119,7 +125,7 @@
   <h2>Spend by service, last {{len .Days}} day{{if ne (len .Days) 1}}s{{end}}</h2>
   <table class="services">
     <tbody>
-    {{range .Services}}<tr><td class="svc-name">{{.Name}}</td><td class="svc-bar"><span class="svc-track"><span style="width:{{scoreWidth .Share}}"></span></span></td><td class="right num">{{money .USD}}</td></tr>{{end}}
+    {{range .Services}}<tr><td class="svc-name" title="{{.Name}}">{{shortService .Name}}</td><td class="svc-bar"><span class="svc-track"><span style="width:{{scoreWidth .Share}}"></span></span></td><td class="right num">{{money .USD}}</td></tr>{{end}}
     {{if .OtherN}}<tr><td class="svc-name">{{.OtherN}} smaller service{{if ne .OtherN 1}}s{{end}}</td><td class="svc-bar"><span class="svc-track"><span style="width:{{scoreWidth .Other.Share}}"></span></span></td><td class="right num">{{money .Other.USD}}</td></tr>{{end}}
     </tbody>
   </table>
@@ -128,8 +134,8 @@
 
 {{define "spike_row"}}
 {{$s := .Spike}}
-<tr>
-  <td><a class="cell-title" href="{{link "/anomalies"}}/{{$s.ID}}">{{$s.Service}}</a><span class="cell-sub">{{day $s.PeriodStart $s.Granularity}}</span></td>
+<tr class="row-link" data-service="{{$s.Service}}">
+  <td><a class="cell-title" href="{{link "/anomalies"}}/{{$s.ID}}" style="view-transition-name:s-{{$s.ID}}">{{$s.Service}}</a><span class="cell-sub">{{day $s.PeriodStart $s.Granularity}}</span></td>
   <td class="spark-cell hide-s">{{sparkline .History}}</td>
   <td class="right num"><strong class="up">{{signedMoney $s.DeltaUSD}}</strong><span class="cell-sub">{{money $s.PrevAmountUSD}} to {{money $s.AmountUSD}}</span></td>
   {{with .Top}}

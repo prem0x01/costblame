@@ -1,31 +1,19 @@
 {{define "content"}}
 {{$a := .Anomaly}}
-<div class="crumbs"><a href="{{link "/anomalies"}}">Spikes</a><span>/</span><span>{{$a.Service}}</span></div>
-<div class="page-head">
-  <div>
-    <h1 class="with-badge">{{$a.Service}} {{template "state_badge.html" .State}}</h1>
-    <p class="page-subtitle lead">It cost <strong class="up">{{money $a.DeltaUSD}} more than the {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}} before</strong> on {{day $a.PeriodStart $a.Granularity}}. {{if .Edges}}{{len .Edges}} deploy{{if gt (len .Edges) 1}}s{{end}} landed close enough to suspect.{{else if .Status.HasDeploySource}}No deploy landed close enough to suspect.{{end}}</p>
-  </div>
-</div>
-
-<dl class="figures">
-  <div><dt>Spend that {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}}</dt><dd>{{money $a.AmountUSD}}<span class="sub">{{if .Baseline}}normally about {{money .Baseline}}{{else}}{{money $a.PrevAmountUSD}} before{{end}}</span></dd></div>
-  <div><dt>Extra spend</dt><dd class="up">{{signedMoney $a.DeltaUSD}}<small>{{per $a.Granularity}}</small><span class="sub">{{signedPct $a.DeltaPct}} on the {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}} before</span></dd></div>
-  <div><dt>If it continues</dt><dd>{{moneyShort (monthly $a)}}<small>/month</small><span class="sub">projected over 30 days</span></dd></div>
-</dl>
-
-<section>
-  <div class="section-head">
-    <h2>What happened</h2>
-    <div class="legend">
-      <span><i></i>Spend</span>
-      <span><i class="l-base"></i>Normal</span>
-      <span><i class="l-spike"></i>Spike</span>
-      {{if .Edges}}<span><i class="l-deploy"></i>Top suspect</span>{{end}}
+<div class="stage stage-spike">
+  <div class="crumbs"><a href="{{link "/anomalies"}}">Spikes</a><span>/</span><span>{{$a.Service}}</span></div>
+  <div class="page-head">
+    <div>
+      <h1 class="display"><span style="view-transition-name:s-{{$a.ID}}">{{$a.Service}}</span></h1>
+      <p class="page-subtitle lead">{{template "state_badge.html" .State}} It cost <strong class="up">{{money $a.DeltaUSD}} more than the {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}} before</strong> on {{day $a.PeriodStart $a.Granularity}}. {{if .Edges}}{{len .Edges}} deploy{{if gt (len .Edges) 1}}s{{end}} landed close enough to suspect.{{else if .Status.HasDeploySource}}No deploy landed close enough to suspect.{{end}}</p>
     </div>
+    <dl class="figures inline">
+      <div><dt>Extra spend</dt><dd class="up">{{signedMoney $a.DeltaUSD}}<small>{{per $a.Granularity}}</small><span class="sub">{{signedPct $a.DeltaPct}} on the {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}} before</span></dd></div>
+      <div><dt>If it continues</dt><dd>{{moneyShort (monthly $a)}}<small>/month</small><span class="sub">projected over 30 days</span></dd></div>
+    </dl>
   </div>
-  <div class="chart-scroll">{{costChart .History $a .Edges}}</div>
-</section>
+  {{costChart .History $a .Edges}}
+</div>
 
 <section class="section">
   <div class="section-head">
@@ -49,6 +37,7 @@
       </ul>
     </div>
   {{else}}
+    <p class="keys-hint"><kbd>J</kbd><kbd>K</kbd><span>move between suspects</span><kbd>C</kbd><span>confirm</span><kbd>X</kbd><span>rule out</span></p>
     <div class="suspects">
       {{range .Suspects}}{{template "suspect_card.html" .}}{{end}}
     </div>

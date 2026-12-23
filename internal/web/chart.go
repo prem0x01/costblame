@@ -11,9 +11,9 @@ import (
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
-// Charts are plain server-rendered SVG: no chart library, nothing for the CSP to
-// allow, and they draw only the rows the store returned. Every string placed in
-// the SVG is escaped, because deploy references come from webhook payloads.
+// Charts are rendered here on the server: no chart library, nothing for the CSP
+// to allow, and they draw only the rows the store returned. Every string placed
+// in the markup is escaped, because deploy references come from webhook payloads.
 
 var esc = template.HTMLEscapeString
 
@@ -54,19 +54,10 @@ func sparkline(snaps []models.CostSnapshot) template.HTML {
 
 // ---- costChart: the spend timeline on the spike and suspect pages ----
 
-const (
-	chartW     = 1100.0
-	chartH     = 280.0
-	chartLeft  = 48.0
-	chartRight = 104.0 // room for the labels at the end of the line
-	chartTop   = 28.0
-	chartBot   = 30.0
-)
-
 // costChart draws the service's spend over time with its normal level, shades
 // the spike's period, and marks each suspect deploy where it landed (the best
-// suspect first, in the accent colour). With fewer than three periods of history
-// a line would say nothing, so it compares the normal level with the spike.
+// suspect first, with its name). With fewer than three periods of history a line
+// would say nothing, so it compares the normal level with the spike.
 func costChart(history []models.CostSnapshot, spike models.CostSnapshot, suspects []models.BlameEdge) template.HTML {
 	pts := withSpike(history, spike)
 	if len(pts) < 3 {
@@ -84,92 +75,73 @@ func costChart(history []models.CostSnapshot, spike models.CostSnapshot, suspect
 	if span <= 0 {
 		return beforeAfter(spike)
 	}
-	innerW, innerH := chartW-chartLeft-chartRight, chartH-chartTop-chartBot
-	xAt := func(t time.Time) float64 { return chartLeft + innerW*t.Sub(x0).Seconds()/span }
+	xAt := func(t time.Time) float64 { return 100 * t.Sub(x0).Seconds() / span }
 
 	maxV := 0.0
 	for _, p := range pts {
-		if p.AmountUSD > maxV {
-			maxV = p.AmountUSD
-		}
+		maxV = max(maxV, p.AmountUSD)
 	}
 	maxV = niceMax(maxV*1.1, 3)
-	yAt := func(v float64) float64 { return chartTop + innerH*(1-v/maxV) }
+	yAt := func(v float64) float64 { return 100 * (1 - v/maxV) }
 
-	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="cost-chart" viewBox="0 0 %.0f %.0f" role="img" aria-label="%s spend over time, with the spike and suspect deploys marked">`,
-		chartW, chartH, esc(spike.Service))
-
-	// Grid and y labels.
+	var svg, plot, axis, end strings.Builder
 	for i := 0; i <= 3; i++ {
 		v := maxV * float64(i) / 3
-		y := yAt(v)
-		fmt.Fprintf(&b, `<line class="cc-grid" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>`, chartLeft, chartW-chartRight, y, y)
-		fmt.Fprintf(&b, `<text class="cc-axis" x="%.1f" y="%.1f" text-anchor="end">%s</text>`, chartLeft-8, y+4, esc(moneyShort(v)))
+		fmt.Fprintf(&svg, `<line class="cc-grid" x1="0" x2="1000" y1="%.1f" y2="%.1f"/>`, 10*yAt(v), 10*yAt(v))
+		fmt.Fprintf(&axis, `<span style="top:%.1f%%">%s</span>`, yAt(v), esc(moneyShort(v)))
 	}
 
 	// The spike's period.
 	sx0, sx1 := xAt(spike.PeriodStart), xAt(spike.PeriodEnd)
-	fmt.Fprintf(&b, `<rect class="cc-spike" x="%.1f" y="%.1f" width="%.1f" height="%.1f"/>`, sx0, chartTop, sx1-sx0, innerH)
+	fmt.Fprintf(&svg, `<rect class="cc-spike" x="%.1f" y="0" width="%.1f" height="1000"/>`, 10*sx0, 10*(sx1-sx0))
 
 	// Normal level: the median of the periods before the spike.
+	normal := maxV
 	if base, ok := baseline(pts, spike); ok {
-		y := yAt(base)
-		fmt.Fprintf(&b, `<line class="cc-base" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>`, chartLeft, chartW-chartRight, y, y)
-		fmt.Fprintf(&b, `<text class="cc-axis cc-base-label" x="%.1f" y="%.1f">%s normal</text>`, chartW-chartRight+8, y+4, esc(money(base)))
+		normal = base
+		fmt.Fprintf(&svg, `<line class="cc-base" x1="0" x2="1000" y1="%.1f" y2="%.1f"/>`, 10*yAt(base), 10*yAt(base))
+		fmt.Fprintf(&end, `<span class="cc-normal" style="top:%.1f%%">%s normal</span>`, yAt(base), esc(money(base)))
 	}
 
 	// Spend: one point per period, at the period's middle.
-	coords := make([]string, len(pts))
-	var lastX, lastY float64
-	for i, p := range pts {
-		mid := p.PeriodStart.Add(p.PeriodEnd.Sub(p.PeriodStart) / 2)
-		lastX, lastY = xAt(mid), yAt(p.AmountUSD)
-		coords[i] = fmt.Sprintf("%.1f,%.1f", lastX, lastY)
+	var line [][2]float64
+	scrub := scrubData{R: make([][]string, 1)}
+	for _, p := range pts {
+		x, y := xAt(p.PeriodStart.Add(p.PeriodEnd.Sub(p.PeriodStart)/2)), yAt(p.AmountUSD)
+		line = append(line, [2]float64{10 * x, 10 * y})
+		scrub.X, scrub.Y = append(scrub.X, x), append(scrub.Y, y)
+		scrub.D = append(scrub.D, day(p.PeriodStart, p.Granularity))
+		scrub.R[0] = append(scrub.R[0], money(p.AmountUSD))
 	}
-	bottom := chartTop + innerH
-	fmt.Fprintf(&b, `<polyline class="cc-line" points="%s"/>`, strings.Join(coords[:len(coords)-1], " "))
-	// The last step is the spike itself, drawn in the cost colour.
-	fmt.Fprintf(&b, `<polyline class="cc-rise" points="%s"/>`, strings.Join(coords[len(coords)-2:], " "))
-	fmt.Fprintf(&b, `<circle class="cc-peak" cx="%.1f" cy="%.1f" r="5"/>`, lastX, lastY)
-	fmt.Fprintf(&b, `<text class="cc-peak-label" x="%.1f" y="%.1f">%s</text>`, chartW-chartRight+8, lastY+5, esc(money(pts[len(pts)-1].AmountUSD)))
+	d := smooth(line)
+	last := line[len(line)-1]
+	fmt.Fprintf(&svg, `<path class="cc-area" d="%sV1000H%.1fz"/><path class="cc-line" d="%s"/>`, d, line[0][0], d)
+	fmt.Fprintf(&plot, `<i class="cc-peak" style="left:%.2f%%;top:%.2f%%"></i>`, last[0]/10, last[1]/10)
+	fmt.Fprintf(&end, `<b class="cc-peak-label" style="top:%.1f%%">%s</b>`, last[1]/10, esc(money(pts[len(pts)-1].AmountUSD)))
 
-	// Suspect deploys, worst first so the best one is drawn on top.
+	// Suspect deploys, worst first so the best one is drawn on top. Only the best
+	// is named: nearby deploys would overlap.
 	for i := len(suspects) - 1; i >= 0; i-- {
 		e := suspects[i]
 		if e.DeployEvent == nil || e.Status == models.BlameStatusDismissed {
 			continue
 		}
 		x := xAt(e.DeployEvent.OccurredAt)
-		title := esc(deployRef(e.DeployEvent) + " " + deployTitle(e.DeployEvent))
-		if i != 0 {
-			// Only the best suspect is labelled: nearby deploys would overlap.
-			fmt.Fprintf(&b, `<g class="cc-deploy"><title>%s</title><line x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/><circle cx="%.1f" cy="%.1f" r="3.5"/></g>`,
-				title, x, x, chartTop, bottom, x, chartTop)
-			continue
+		cls, ref := "cc-deploy", esc(deployRef(e.DeployEvent))
+		if i == 0 {
+			cls += " cc-deploy-top"
 		}
-		anchor := "middle"
-		if x > chartW-chartRight-40 {
-			anchor = "end"
-		}
-		fmt.Fprintf(&b, `<g class="cc-deploy cc-deploy-top"><title>%s</title><line x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/><circle cx="%.1f" cy="%.1f" r="4.5"/><text x="%.1f" y="%.1f" text-anchor="%s">%s</text></g>`,
-			title, x, x, chartTop, bottom, x, chartTop, x, chartTop-10, anchor, esc(deployRef(e.DeployEvent)))
+		fmt.Fprintf(&plot, `<i class="%s" data-pin="%s" style="left:%.2f%%;--x:%.0f" title="%s"><span class="cc-ref">%s</span></i>`,
+			cls, e.ID, x, x, esc(deployRef(e.DeployEvent)+" "+deployTitle(e.DeployEvent)), ref)
 	}
 
 	// X labels: first, middle and last period.
 	for _, i := range []int{0, len(pts) / 2, len(pts) - 1} {
-		p := pts[i]
-		mid := p.PeriodStart.Add(p.PeriodEnd.Sub(p.PeriodStart) / 2)
-		anchor := "middle"
-		if i == 0 {
-			anchor = "start"
-		} else if i == len(pts)-1 {
-			anchor = "end"
-		}
-		fmt.Fprintf(&b, `<text class="cc-axis" x="%.1f" y="%.1f" text-anchor="%s">%s</text>`, xAt(mid), chartH-8, anchor, esc(p.PeriodStart.UTC().Format("Jan 2")))
+		fmt.Fprintf(&plot, `<span class="cc-x" style="left:%.2f%%">%s</span>`, scrub.X[i], esc(pts[i].PeriodStart.UTC().Format("Jan 2")))
 	}
-	b.WriteString(`</svg>`)
-	return template.HTML(b.String())
+	return template.HTML(fmt.Sprintf(`<div class="cost-chart" role="img" aria-label="%s spend over time, with the spike and suspect deploys marked" data-scrub="%s">`+
+		`<div class="cc-y">%s</div><div class="cc-plot"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none">%s%s</svg>%s</div><div class="cc-end">%s</div></div>`,
+		esc(spike.Service), scrub.attr(), axis.String(), heatDefs("c", 10*yAt(normal), last[1]), svg.String(), plot.String(), end.String()))
 }
 
 // beforeAfter is the chart for a spike without enough history for a line: two
@@ -193,69 +165,50 @@ func beforeAfter(s models.CostSnapshot) template.HTML {
 
 // ---- spendChart: total spend per day on the home page ----
 
-const (
-	spendW    = 1100.0
-	spendH    = 230.0
-	spendLeft = 48.0
-	spendTop  = 10.0
-	spendBot  = 26.0
-)
-
 // spendChart draws one bar per day. A day on which any service was flagged is
-// marked in the spike colour. The tooltip text sits on a full-height target, so
-// short bars are as easy to point at as tall ones.
+// marked in the spike colour. The tooltip text sits on the full-height column,
+// so short bars are as easy to point at as tall ones.
 func spendChart(v *spendView) template.HTML {
 	if v == nil || len(v.Days) == 0 {
 		return ""
 	}
-	// Place bars by date, so a day without data leaves a gap instead of
-	// quietly closing up.
 	first := v.Days[0].Day
-	slots := int(v.Latest.Day.Sub(first).Hours()/24) + 1
 	maxV := 0.0
+	byDay := make(map[int]spendDay, len(v.Days))
 	for _, d := range v.Days {
 		maxV = max(maxV, d.USD)
+		byDay[int(d.Day.Sub(first).Hours()/24)] = d
 	}
 	maxV = niceMax(maxV*1.05, 3)
-	innerW, innerH := spendW-spendLeft, spendH-spendTop-spendBot
-	step := min(innerW/float64(slots), 60)
-	bar := min(step-6, 36)
-	bottom := spendTop + innerH
+	// One column per calendar day, so a day without data leaves a gap instead of
+	// quietly closing up.
+	last := int(v.Latest.Day.Sub(first).Hours() / 24)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="spend-chart" viewBox="0 0 %.0f %.0f" role="img" aria-label="Total spend per day, %s to %s">`,
-		spendW, spendH, first.Format("Jan 2"), v.Latest.Day.Format("Jan 2"))
-	for i := 0; i <= 3; i++ {
-		y := spendTop + innerH*(1-float64(i)/3)
-		fmt.Fprintf(&b, `<line class="cc-grid" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>`, spendLeft, spendW, y, y)
-		fmt.Fprintf(&b, `<text class="cc-axis" x="%.1f" y="%.1f" text-anchor="end">%s</text>`, spendLeft-8, y+4, esc(moneyShort(maxV*float64(i)/3)))
+	fmt.Fprintf(&b, `<div class="spend-chart" role="img" aria-label="Total spend per day, %s to %s"><div class="sc-y">`, first.Format("Jan 2"), v.Latest.Day.Format("Jan 2"))
+	for i := 3; i >= 0; i-- {
+		fmt.Fprintf(&b, `<span>%s</span>`, esc(moneyShort(maxV*float64(i)/3)))
 	}
-	for i, d := range v.Days {
-		slot := d.Day.Sub(first).Hours() / 24
-		x := spendLeft + step*slot + (step-bar)/2
-		tip := fmt.Sprintf("%s · %s", d.Day.Format("Mon, Jan 2"), money(d.USD))
-		cls := "sc-bar"
+	b.WriteString(`</div><div class="sc-plot">`)
+	for i := 0; i <= last; i++ {
+		date := ""
+		if i == last || i%7 == 0 && last-i >= 4 {
+			date = fmt.Sprintf(`<small>%s</small>`, first.AddDate(0, 0, i).Format("Jan 2"))
+		}
+		d, ok := byDay[i]
+		if !ok {
+			fmt.Fprintf(&b, `<div class="sc-day">%s</div>`, date)
+			continue
+		}
+		tip, cls := fmt.Sprintf("%s: %s", d.Day.Format("Mon, Jan 2"), money(d.USD)), "sc-bar"
 		if len(d.Spikes) > 0 {
 			cls = "sc-bar sc-spike"
-			tip += " · spike in " + strings.Join(d.Spikes, ", ")
+			tip += ", spike in " + strings.Join(d.Spikes, ", ")
 		}
-		hgt := max(innerH*d.USD/maxV, 0)
-		r := min(2, hgt, bar/2)
-		fmt.Fprintf(&b, `<g class="sc-day" data-tip="%s"><rect class="sc-hit" x="%.1f" y="%.1f" width="%.1f" height="%.1f"/>`+
-			`<path class="%s" d="M%.1f %.1fV%.1fq0 %.1f %.1f %.1fH%.1fq%.1f 0 %.1f %.1fV%.1fz"/></g>`,
-			esc(tip), spendLeft+step*slot, spendTop, step, innerH,
-			cls, x, bottom, bottom-hgt+r, -r, r, -r, x+bar-r, r, r, r, bottom)
-		// First day, last day, and roughly weekly in between, never crowding the last.
-		if last := len(v.Days) - 1; i == last || i%7 == 0 && last-i >= 4 {
-			// The last label ends at its bar, so it never runs off the chart.
-			at, anchor := x+bar/2, "middle"
-			if i == last && i > 0 {
-				at, anchor = x+bar, "end"
-			}
-			fmt.Fprintf(&b, `<text class="cc-axis" x="%.1f" y="%.1f" text-anchor="%s">%s</text>`, at, spendH-6, anchor, d.Day.Format("Jan 2"))
-		}
+		fmt.Fprintf(&b, `<div class="sc-day" data-tip="%s"><i class="%s" style="height:%.1f%%;--i:%d"></i>%s</div>`,
+			esc(tip), cls, max(100*d.USD/maxV, 0), i, date)
 	}
-	b.WriteString(`</svg>`)
+	b.WriteString(`</div></div>`)
 	return template.HTML(b.String())
 }
 

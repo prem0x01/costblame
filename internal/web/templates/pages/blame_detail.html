@@ -3,7 +3,7 @@
 <div class="crumbs"><a href="{{link "/anomalies"}}">Spikes</a><span>/</span>{{if $a}}<a href="{{link "/anomalies"}}/{{$e.CostSnapshotID}}">{{$a.Service}}</a><span>/</span>{{end}}<span>{{deployRef $d}}</span></div>
 <div class="page-head">
   <div>
-    <h1>{{deployTitle $d}}</h1>
+    <h1 class="display small">{{deployTitle $d}}</h1>
     <p class="page-subtitle">Suspected of causing the {{if $a}}<a class="plain" href="{{link "/anomalies"}}/{{$e.CostSnapshotID}}">{{$a.Service}} spike</a> on {{day $a.PeriodStart $a.Granularity}}{{else}}spike{{end}}.</p>
   </div>
   {{template "status_badge.html" $e}}
@@ -21,28 +21,28 @@
     <h2>{{$a.Service}} spend</h2>
     <div class="legend"><span><i></i>Spend</span><span><i class="l-base"></i>Normal</span><span><i class="l-spike"></i>Spike</span><span><i class="l-deploy"></i>This deploy</span></div>
   </div>
-  <div class="chart-scroll">{{costChart .History $a (slice1 $e)}}</div>
+  {{costChart .History $a (slice1 $e)}}
 </section>
 {{end}}
 
 <div class="two-col">
   <div>
 
-    <div>
+    <div class="score-panel">
       <div class="section-head">
         <div><h2>Why this score</h2><p class="muted">Up to four checks, weighted and added up.</p></div>
-        {{template "confidence" $e.ConfidenceScore}}
+        <div class="suspect-score">{{scoreRing $e}}<b>{{pct $e.ConfidenceScore}}</b></div>
       </div>
-      {{range $e.ConfidenceFactors}}
-      <div class="factor-row{{if not .Weight}} skipped{{end}}">
+      {{range $i, $f := $e.ConfidenceFactors}}{{with $f}}
+      <div data-arc="{{$i}}" class="factor-row{{if not .Weight}} skipped{{end}}">
         <div class="factor-head">
-          <span class="factor-name">{{factorLabel .Name}}</span>
+          <span class="factor-name"><i class="arc-key a{{$i}}"></i>{{factorLabel .Name}}</span>
           <span class="factor-score">{{if .Weight}}{{pct .Score}}{{else}}<span class="muted">not used</span>{{end}}</span>
         </div>
-        <div class="factor-bar"><div class="factor-bar-fill" style="width: {{scoreWidth .Score}}"></div></div>
+        <div class="factor-bar"><div class="factor-bar-fill a{{$i}}" style="width: {{scoreWidth .Score}}"></div></div>
         <span class="factor-reason">{{.Reason}}{{if .Weight}}. Counts for {{pct .Weight}} of the score.{{end}}</span>
       </div>
-      {{end}}
+      {{end}}{{end}}
     </div>
   </div>
 

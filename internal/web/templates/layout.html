@@ -1,12 +1,16 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{if .Demo}}Demo: {{end}}{{pageTitle .Active}} · costblame</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <meta name="htmx-config" content='{"globalViewTransitions":true}'>
+  <link rel="preload" href="/static/fonts/mona-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/head.js"></script>
   <script src="/static/htmx.min.js"></script>
+  <script src="/static/field.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body hx-boost="true">
@@ -20,23 +24,27 @@
   <aside class="sidebar">
     <a class="brand" href="{{link "/"}}">{{template "logo" 24}}costblame</a>
 
+    <button type="button" class="jump-open" data-jump aria-haspopup="dialog">{{template "icon" "search"}}<span>Jump to</span><kbd>Ctrl K</kbd></button>
+
     <nav aria-label="Main">
-      <a href="{{link "/"}}" class="{{if eq .Active "home"}}active{{end}}"{{if eq .Active "home"}} aria-current="page"{{end}}>Home</a>
-      <a href="{{link "/anomalies"}}" class="{{if eq .Active "anomalies"}}active{{end}}"{{if eq .Active "anomalies"}} aria-current="page"{{end}}>Spikes{{if .NeedsReview}}<span class="nav-count" title="spikes that need review">{{.NeedsReview}}</span>{{end}}</a>
-      <a href="{{link "/deploys"}}" class="{{if eq .Active "deploys"}}active{{end}}"{{if eq .Active "deploys"}} aria-current="page"{{end}}>Deploys</a>
+      <a href="{{link "/"}}" class="{{if eq .Active "home"}}active{{end}}"{{if eq .Active "home"}} aria-current="page"{{end}}>{{template "icon" "home"}}<span>Home</span></a>
+      <a href="{{link "/anomalies"}}" class="{{if eq .Active "anomalies"}}active{{end}}"{{if eq .Active "anomalies"}} aria-current="page"{{end}}>{{template "icon" "anomalies"}}<span>Spikes</span>{{if .NeedsReview}}<span class="nav-count" title="spikes that need review">{{.NeedsReview}}</span>{{end}}</a>
+      <a href="{{link "/deploys"}}" class="{{if eq .Active "deploys"}}active{{end}}"{{if eq .Active "deploys"}} aria-current="page"{{end}}>{{template "icon" "deploys"}}<span>Deploys</span></a>
       {{if not .Demo}}
       <div class="nav-section">Workspace</div>
-      <a href="/setup" class="{{if eq .Active "setup"}}active{{end}}"{{if eq .Active "setup"}} aria-current="page"{{end}}>Setup{{if not .Status.Ready}}<span class="nav-step">{{.Status.RequiredStepsDone}} of {{.Status.RequiredStepsTotal}}</span>{{end}}</a>
+      <a href="/setup" class="{{if eq .Active "setup"}}active{{end}}"{{if eq .Active "setup"}} aria-current="page"{{end}}>{{template "icon" "setup"}}<span>Setup</span>{{if not .Status.Ready}}<span class="nav-step">{{.Status.RequiredStepsDone}} of {{.Status.RequiredStepsTotal}}</span>{{end}}</a>
       {{if .IsAdmin}}
-      <a href="/admin/users" class="{{if eq .Active "users"}}active{{end}}"{{if eq .Active "users"}} aria-current="page"{{end}}>Users</a>
-      <a href="/admin/audit" class="{{if eq .Active "audit"}}active{{end}}"{{if eq .Active "audit"}} aria-current="page"{{end}}>Audit log</a>
+      <a href="/admin/users" class="{{if eq .Active "users"}}active{{end}}"{{if eq .Active "users"}} aria-current="page"{{end}}>{{template "icon" "users"}}<span>Users</span></a>
+      <a href="/admin/audit" class="{{if eq .Active "audit"}}active{{end}}"{{if eq .Active "audit"}} aria-current="page"{{end}}>{{template "icon" "audit"}}<span>Audit log</span></a>
       {{end}}
-      <a href="/guide" class="{{if eq .Active "guide"}}active{{end}}"{{if eq .Active "guide"}} aria-current="page"{{end}}>Guide</a>
+      <a href="/guide" class="{{if eq .Active "guide"}}active{{end}}"{{if eq .Active "guide"}} aria-current="page"{{end}}>{{template "icon" "guide"}}<span>Guide</span></a>
       {{end}}
     </nav>
 
-    {{if .Demo}}<a class="side-link" href="/">Back to your workspace</a>
-    {{else if .HasDemo}}<a class="side-link" href="/demo">Demo workspace</a>{{end}}
+    {{if .Demo}}<a class="side-link" href="/">{{template "icon" "back"}}<span>Your workspace</span></a>
+    {{else if .HasDemo}}<a class="side-link" href="/demo">{{template "icon" "demo"}}<span>Demo workspace</span></a>{{end}}
+
+    <button type="button" class="side-link" data-theme-toggle>{{template "icon" "theme"}}<span class="to-light">Light theme</span><span class="to-dark">Dark theme</span></button>
 
     {{if .User}}
     <div class="sidebar-user">
@@ -56,5 +64,11 @@
     {{end}}
     {{template "content" .}}
   </main>
+
+  <dialog class="jump" id="jump" aria-label="Jump to a page, spike or suspect" data-src="{{link "/jump"}}">
+    <div class="jump-box">{{template "icon" "search"}}<input type="text" id="jump-input" placeholder="Page, service, deploy or person" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="jump-list" aria-autocomplete="list"></div>
+    <div class="jump-list" id="jump-list" role="listbox"></div>
+    <p class="jump-keys"><kbd>&uarr;</kbd><kbd>&darr;</kbd><span>move</span><kbd>Enter</kbd><span>open</span><kbd>Esc</kbd><span>close</span></p>
+  </dialog>
 </body>
 </html>

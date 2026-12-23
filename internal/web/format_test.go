@@ -127,8 +127,8 @@ func TestCostChartEscapesDeployText(t *testing.T) {
 	if !strings.Contains(svg, "&lt;script") || !strings.Contains(svg, "cc-spike") || !strings.Contains(svg, "$100 normal") {
 		t.Errorf("chart is missing expected parts:\n%s", svg)
 	}
-	if strings.Count(svg, "cc-deploy-top") != 1 || strings.Count(svg, "<text x=") != 1 {
-		t.Error("only the best suspect should carry a label on the chart")
+	if strings.Count(svg, "cc-deploy-top") != 1 || strings.Count(svg, "cc-deploy\"") != 1 {
+		t.Error("only the best suspect should be marked as the best")
 	}
 }
 

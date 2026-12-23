@@ -26,15 +26,15 @@
 <section class="card">
   <h2>Sessions</h2>
   <div class="table-wrap">
-  <table>
+  <table class="rows-stack">
     <thead><tr><th>Signed in</th><th>Last active</th><th>From</th><th></th></tr></thead>
     <tbody>
     {{range .Sessions}}
       <tr>
-        <td class="nowrap">{{when .CreatedAt}}</td>
-        <td class="nowrap">{{when .LastSeenAt}}</td>
-        <td>{{.IP}} <span class="muted">{{.UserAgent}}</span></td>
-        <td class="nowrap">
+        <td class="nowrap"><span class="stack-label">Signed in</span>{{when .CreatedAt}}</td>
+        <td class="nowrap"><span class="stack-label">Last active</span>{{when .LastSeenAt}}</td>
+        <td class="full">{{.IP}} <span class="muted">{{.UserAgent}}</span></td>
+        <td class="nowrap full">
           {{if .Current}}<span class="role-badge">this session</span>
           {{else}}<form method="post" action="/account/sessions/{{.ID}}/revoke" hx-boost="false"><button class="btn-link" type="submit">Sign out</button></form>{{end}}
         </td>
