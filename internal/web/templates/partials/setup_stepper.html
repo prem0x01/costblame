@@ -4,7 +4,7 @@
   <li class="stepper-item {{.State}}{{if .Done}} is-done{{end}}">
     <a href="{{.URL}}" {{if eq .State "current"}}aria-current="step"{{end}}>
       <span class="step-num">{{if .Done}}&#10003;{{else}}{{.Num}}{{end}}</span>
-      <span class="stepper-label">{{.Label}}</span>
+      <span class="stepper-label">{{.Label}}{{if and .Optional (not .Done)}} <span class="optional">(optional)</span>{{end}}</span>
     </a>
   </li>
   {{end}}

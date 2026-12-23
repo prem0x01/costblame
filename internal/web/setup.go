@@ -97,6 +97,8 @@ type stepNav struct {
 	URL   string
 	State string // done, current, todo
 	Done  bool   // finished, even when it is also the current page
+
+	Optional bool
 }
 
 type awsView struct {
@@ -216,6 +218,7 @@ func (h *Handler) setupBase(r *http.Request, step string) setupData {
 		Nav: []stepNav{
 			{Num: 1, Key: "cost", Label: "Cloud bill", URL: "/setup/cost", State: state("cost", st.Cost.Connected()), Done: st.Cost.Connected()},
 			{Num: 2, Key: "deploys", Label: "Deploys", URL: "/setup/deploys", State: state("deploys", st.AnySourceConnected()), Done: st.AnySourceConnected()},
+			{Num: 3, Key: "extras", Label: "Alerts", URL: alertsPagePath, State: state("extras", st.AlertsOn()), Done: st.AlertsOn(), Optional: true},
 		},
 	}
 	return d
@@ -571,6 +574,7 @@ func (h *Handler) SourceDisconnect(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) extrasData(r *http.Request) setupData {
 	d := h.setupBase(r, "extras")
+	d.Active = "alerts"
 	ctx := r.Context()
 	sv, _ := h.settings.View(ctx, config.SecSlack)
 	base, warn, _ := publicURL(r)

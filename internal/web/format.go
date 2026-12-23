@@ -324,6 +324,8 @@ func pageTitle(active string) string {
 		return "Deploys"
 	case "setup":
 		return "Setup"
+	case "alerts":
+		return "Alerts & AI"
 	case "guide":
 		return "Guide"
 	case "users":

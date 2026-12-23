@@ -33,6 +33,7 @@
       {{if not .Demo}}
       <div class="nav-section">Workspace</div>
       <a href="/setup" class="{{if eq .Active "setup"}}active{{end}}"{{if eq .Active "setup"}} aria-current="page"{{end}}>{{template "icon" "setup"}}<span>Setup</span>{{if not .Status.Ready}}<span class="nav-step">{{.Status.RequiredStepsDone}} of {{.Status.RequiredStepsTotal}}</span>{{end}}</a>
+      {{if .HasAlerts}}<a href="/setup/extras" class="{{if eq .Active "alerts"}}active{{end}}"{{if eq .Active "alerts"}} aria-current="page"{{end}}>{{template "icon" "alerts"}}<span>Alerts</span></a>{{end}}
       {{if .IsAdmin}}
       <a href="/admin/users" class="{{if eq .Active "users"}}active{{end}}"{{if eq .Active "users"}} aria-current="page"{{end}}>{{template "icon" "users"}}<span>Users</span></a>
       <a href="/admin/audit" class="{{if eq .Active "audit"}}active{{end}}"{{if eq .Active "audit"}} aria-current="page"{{end}}>{{template "icon" "audit"}}<span>Audit log</span></a>

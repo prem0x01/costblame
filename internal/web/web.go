@@ -100,12 +100,14 @@ type pageBase struct {
 
 	Demo    bool // sample data: the layout says so on every page
 	HasDemo bool // the Demo section exists, so pages may link to it
+
+	HasAlerts bool // the alerts page exists (it needs live setup)
 }
 
 // base builds the fields every page needs, including who is signed in so the
 // sidebar can show them and the admin links.
 func (h *Handler) base(r *http.Request, active string) pageBase {
-	b := pageBase{Active: active, Status: h.systemStatus(r.Context()), Demo: h.isDemo, HasDemo: h.demo != nil}
+	b := pageBase{Active: active, Status: h.systemStatus(r.Context()), Demo: h.isDemo, HasDemo: h.demo != nil, HasAlerts: h.setup != nil}
 	if id := auth.FromContext(r.Context()); id != nil && id.User != nil {
 		b.User, b.IsAdmin = id.User, id.IsAdmin()
 	}

@@ -3,6 +3,7 @@
   <h1>Alerts &amp; AI</h1>
   <p class="page-subtitle">All optional. Without alerts, everything still shows up on Home.</p>
 </div>
+{{if not .Live.Complete}}{{template "setup_stepper" .}}{{end}}
 
 <section class="step-card">
   {{if .Notice}}<div class="form-ok" role="status">{{.Notice}}</div>{{end}}

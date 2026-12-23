@@ -567,6 +567,25 @@ func TestSetup_Email(t *testing.T) {
 	}
 }
 
+// Alerts must be findable from the start, not only once everything is connected.
+func TestSetup_AlertsAreLinkedBeforeAnythingIsConnected(t *testing.T) {
+	s := newSetupStack(t, nil)
+	admin := s.setup()
+	for _, p := range []string{"/", "/setup/cost", "/setup/deploys", "/setup/deploys/github", "/setup/extras"} {
+		_, body := s.do(admin, "GET", p, nil, nil)
+		want := 2 // the side menu and the setup steps
+		if p == "/" {
+			want = 1
+		}
+		if n := strings.Count(body, `href="/setup/extras"`); n < want {
+			t.Errorf("%s links to the alerts page %d times, want at least %d", p, n, want)
+		}
+	}
+	if _, body := s.do(admin, "GET", "/demo", nil, nil); strings.Contains(body, `href="/setup/extras"`) {
+		t.Error("the demo links to the real alerts page")
+	}
+}
+
 func TestSetup_AlertRules(t *testing.T) {
 	s := newSetupStack(t, nil)
 	admin := s.setup()
