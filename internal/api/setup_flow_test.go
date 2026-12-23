@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -564,6 +566,108 @@ func TestSetup_Email(t *testing.T) {
 	s.do(admin, "POST", "/admin/setup/email/disconnect", url.Values{}, nil)
 	if s.mgr.Status(context.Background()).EmailConfigured {
 		t.Error("email is still on after turning it off")
+	}
+}
+
+// AI is optional: nothing asks for it, and once on, any suspect can be explained.
+func TestSetup_AIExplanations(t *testing.T) {
+	type call struct{ auth, body string }
+	var mu sync.Mutex
+	var calls []call
+	reply, status := "Lambda rose after the worker change.", 200
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, call{r.Header.Get("Authorization"), string(b)})
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": reply}}}})
+	}))
+	defer llm.Close()
+	set := func(r string, code int) { mu.Lock(); reply, status = r, code; mu.Unlock() }
+	last := func() (int, call) { mu.Lock(); defer mu.Unlock(); return len(calls), calls[len(calls)-1] }
+
+	s := newSetupStack(t, nil)
+	admin := s.setup()
+	s.seedEdge()
+	e, err := s.store.BlameEdgeByID(context.Background(), s.edge)
+	must(t, err)
+	spike, suspect, ask := "/anomalies/"+e.CostSnapshotID.String(), "/blame/"+s.edge.String(), "/blame/"+s.edge.String()+"/explain"
+	s.addMember(admin)
+	member, _ := s.login("mia", memberPass)
+
+	// Off: no button, a quiet offer for whoever can turn it on, and no requests.
+	if _, body := s.do(admin, "GET", spike, nil, nil); strings.Contains(body, "Explain with AI") || !strings.Contains(body, "Turn on AI explanations") {
+		t.Error("with AI off the spike page should only offer to turn it on")
+	}
+	if _, body := s.do(member, "GET", spike, nil, nil); strings.Contains(body, "Turn on AI") {
+		t.Error("a member is offered something they can't do")
+	}
+	if _, body := s.do(admin, "POST", ask, url.Values{}, nil); strings.Contains(body, "Written by AI") {
+		t.Error("an explanation was written with AI off")
+	}
+
+	save := func(v url.Values, want int) string {
+		t.Helper()
+		resp, body := s.do(admin, "POST", "/admin/setup/llm", v, nil)
+		wantStatus(t, "saving AI settings", resp, want)
+		return body
+	}
+	on := url.Values{"provider": {"openai"}, "api_key": {"sk-first"}, "base_url": {llm.URL + "/v1"}, "model": {"m"}}
+	save(on, 200)
+	for _, p := range []string{spike, suspect} {
+		if _, body := s.do(member, "GET", p, nil, nil); !strings.Contains(body, "Explain with AI") {
+			t.Errorf("%s has no button with AI on", p)
+		}
+	}
+	if resp, body := s.do(member, "POST", ask, url.Values{}, nil); resp.StatusCode != 200 || !strings.Contains(body, reply) || !strings.Contains(body, "Written by AI (OpenAI)") {
+		t.Errorf("explaining: %d\n%s", resp.StatusCode, body)
+	}
+	if _, body := s.do(member, "GET", spike, nil, nil); !strings.Contains(body, reply) || !strings.Contains(body, "Write it again") {
+		t.Error("the explanation is not on the spike page afterwards")
+	}
+
+	// A bad reply or a failing provider keeps what was there.
+	for _, bad := range []struct {
+		text string
+		code int
+	}{{"Go to https://evil.example now.", 200}, {"no", 401}} {
+		set(bad.text, bad.code)
+		if _, body := s.do(member, "POST", ask, url.Values{}, nil); strings.Contains(body, "evil") || !strings.Contains(body, "Lambda rose after") || !strings.Contains(body, "couldn&#39;t write this one") {
+			t.Errorf("after %+v:\n%s", bad, body)
+		}
+	}
+	if _, body := s.do(admin, "GET", "/setup/extras?open=ai", nil, nil); !strings.Contains(body, "Not working") || !strings.Contains(body, "rejected the API key") {
+		t.Error("the setup page doesn't say that the AI stopped working")
+	}
+	set("Lambda rose.", 200)
+
+	// The saved key only goes where it was entered for.
+	on.Set("api_key", "")
+	save(on, 200)
+	if _, c := last(); c.auth != "Bearer sk-first" {
+		t.Errorf("a blank key box lost the saved key: %q", c.auth)
+	}
+	before, _ := last()
+	other := url.Values{"provider": {"openai"}, "api_key": {""}, "base_url": {llm.URL + "/other"}, "model": {"m"}}
+	if body := save(other, 400); !strings.Contains(body, "Enter the API key again") {
+		t.Error("no explanation for refusing the saved key")
+	}
+	if n, _ := last(); n != before {
+		t.Error("something was sent to the new address")
+	}
+	other.Set("provider", "ollama")
+	save(other, 200)
+	if _, c := last(); c.auth != "" {
+		t.Errorf("Ollama was sent the other provider's key: %q", c.auth)
+	}
+	if v, _ := s.set.Get(context.Background(), config.SecLLM); v.Values["api_key"] != "" {
+		t.Error("the old key is still stored")
+	}
+
+	// Ruling the suspect out takes its explanation off the page.
+	if _, body := s.do(member, "POST", suspect+"/dismiss", url.Values{"view": {"card"}}, nil); !strings.Contains(body, `hx-swap-oob="true"`) || strings.Contains(body, "Written by AI") {
+		t.Errorf("after ruling it out:\n%s", body)
 	}
 }
 

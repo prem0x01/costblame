@@ -2,6 +2,8 @@ package sqlite_test
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -208,5 +210,37 @@ func TestRecentlyScoredAnomalies(t *testing.T) {
 
 	if old, _ := s.RecentlyScoredAnomalies(ctx, time.Now().Add(time.Hour)); len(old) != 0 {
 		t.Errorf("an anomaly scored before the window is still returned: %v", old)
+	}
+}
+
+// Who wrote an explanation stays with it: a later scoring pass must not relabel
+// or drop one the AI wrote.
+func TestSetNarrative(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	snap, d := seedPair(t, s)
+	e := edge(snap, d, 0.4, models.BlameStatusPending, "")
+	if err := s.SaveBlameEdges(ctx, []models.BlameEdge{e}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetNarrative(ctx, e.ID, models.Narrative{Text: "By a model.", By: "ollama"}); err != nil {
+		t.Fatal(err)
+	}
+	e.ConfidenceScore = 0.5
+	if err := s.SaveBlameEdges(ctx, []models.BlameEdge{e}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.BlameEdgeByID(ctx, e.ID); err != nil || got.Narrative != "By a model." || got.NarrativeBy != "ollama" || got.ConfidenceScore != 0.5 {
+		t.Errorf("after a new score: %+v, %v", got, err)
+	}
+	e.Narrative, e.Status = "Fixed.", models.BlameStatusResolved
+	if err := s.SaveBlameEdges(ctx, []models.BlameEdge{e}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.BlameEdgeByID(ctx, e.ID); got.Narrative != "Fixed." || got.NarrativeBy != "" {
+		t.Errorf("after an alert: %q by %q", got.Narrative, got.NarrativeBy)
+	}
+	if err := s.SetNarrative(ctx, uuid.New(), models.Narrative{}); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("an unknown edge: %v", err)
 	}
 }

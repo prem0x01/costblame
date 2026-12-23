@@ -48,9 +48,10 @@ type EngineStore interface {
 	ConfirmedBlameCount(ctx context.Context, author, service string) (int, error)
 }
 
-// NarrativeGenerator produces a human-readable blame narrative for a resolved edge.
-type NarrativeGenerator interface {
-	Generate(ctx context.Context, edge models.BlameEdge) (string, error)
+// Narrator explains an edge that is about to be alerted. It always returns
+// something, so an alert never waits for or loses its explanation.
+type Narrator interface {
+	Write(ctx context.Context, edge models.BlameEdge) models.Narrative
 }
 
 // Notifier sends blame alerts to configured channels (Slack, webhook, etc.).
@@ -69,7 +70,7 @@ type Notifier interface {
 type Engine struct {
 	store         EngineStore
 	scorer        *Scorer
-	narrative     NarrativeGenerator
+	narrative     Narrator
 	notifier      Notifier
 	interval      time.Duration
 	minScore      float64
@@ -84,7 +85,7 @@ type Engine struct {
 // minScore is the lower bound below which edges are discarded (noise filter).
 func NewEngine(
 	store EngineStore,
-	narrative NarrativeGenerator,
+	narrative Narrator,
 	notifier Notifier,
 	interval time.Duration,
 	minScore float64,
@@ -283,11 +284,8 @@ func (e *Engine) processAnomaly(ctx context.Context, anomaly models.CostSnapshot
 			}
 			cand := &edges[i]
 			if ex, seen := byDeploy[cand.DeployEventID]; !seen || ex.Status == models.BlameStatusPending {
-				if narrative, err := e.narrative.Generate(ctx, *cand); err != nil {
-					slog.Warn("narrative generation failed", "edge_id", cand.ID, "err", err)
-				} else {
-					cand.Narrative = narrative
-				}
+				n := e.narrative.Write(ctx, *cand)
+				cand.Narrative, cand.NarrativeBy = n.Text, n.By
 				cand.Status = models.BlameStatusResolved
 			}
 			break // one alert per anomaly: the best candidate, whatever its state

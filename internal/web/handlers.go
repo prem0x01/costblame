@@ -98,6 +98,7 @@ type blameDetailData struct {
 	pageBase
 	Edge    *models.BlameEdge
 	History []models.CostSnapshot
+	Explain explainView
 }
 
 // BlameDetail handles GET /blame/{id}.
@@ -131,8 +132,12 @@ func (h *Handler) BlameDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	b := h.base(r, "anomalies")
+	ex := h.explain(b, edge)
+	ex.Single = true
 	h.templates.renderPage(w, "blame_detail.html", blameDetailData{
-		pageBase: h.base(r, "anomalies"),
+		pageBase: b,
+		Explain:  ex,
 		Edge:     edge,
 		History:  history,
 	})
@@ -230,6 +235,7 @@ type anomalyDetailData struct {
 	Baseline float64 // median spend before the spike; 0 when unknown
 	NoPRData bool    // no suspect carries PR details: suggest a GitHub token
 	HasLinks bool    // a suspect links to its pull request or commit
+	Explain  explainView
 }
 
 // AnomalyDetail handles GET /anomalies/{id}: the anomaly, how it stands, and
@@ -290,8 +296,9 @@ func (h *Handler) AnomalyDetail(w http.ResponseWriter, r *http.Request) {
 	history = withSpike(history, *snap)
 	base, _ := baseline(history, *snap)
 
+	b := h.base(r, "anomalies")
 	h.templates.renderPage(w, "anomaly_detail.html", anomalyDetailData{
-		pageBase: h.base(r, "anomalies"), Anomaly: snap, State: models.StateOf(counts), Counts: counts, Edges: edges,
+		pageBase: b, Explain: h.explain(b, mainSuspect(edges)), Anomaly: snap, State: models.StateOf(counts), Counts: counts, Edges: edges,
 		Suspects: suspects, History: history, Baseline: base, NoPRData: noPR, HasLinks: links,
 	})
 }
@@ -336,6 +343,12 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request, status mo
 		h.templates.renderPartial(w, "status_badge.html", edge)
 	case "card":
 		h.templates.renderPartial(w, "suspect_card.html", suspectView{Edge: *edge, Rank: atoiDefault(r.FormValue("rank"), 0)})
+		// Ruling one out can change which suspect the explanation above is about.
+		if edges, err := h.store.BlameEdgesBySnapshot(r.Context(), edge.CostSnapshotID); err == nil {
+			ex := h.explain(h.base(r, "anomalies"), mainSuspect(edges))
+			ex.OOB = true
+			h.templates.renderPartial(w, "explain.html", ex)
+		}
 	case "refresh":
 		// The home page's figures all move with one verdict: reload it.
 		w.Header().Set("HX-Refresh", "true")

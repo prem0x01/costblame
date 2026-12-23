@@ -127,7 +127,7 @@ func serveCmd() *cobra.Command {
 			// The engine talks to the manager's handles, which follow settings
 			// changes without a restart.
 			engine := correlate.NewEngine(
-				store, mgr.Generator(), mgr.Notifier(),
+				store, mgr.Narrator(), mgr.Notifier(),
 				cfg.Correlation.Interval,
 				cfg.Correlation.MinScoreToStore,
 			).WithRescoreWindow(cfg.Correlation.RescoreWindow)

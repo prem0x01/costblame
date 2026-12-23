@@ -2,12 +2,16 @@ package live
 
 import (
 	"context"
+	"errors"
+	"net"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/prem0x01/costblame/internal/alert"
 	"github.com/prem0x01/costblame/internal/config"
 	"github.com/prem0x01/costblame/internal/correlate"
+	"github.com/prem0x01/costblame/internal/narrative"
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
@@ -42,6 +46,7 @@ type Status struct {
 	Sources         []SourceStatus
 	PollInterval    time.Duration // how often the bill is checked
 	Narrative       string        // "template" or the LLM provider
+	AIProblem       string        // why the latest AI explanation failed; empty if it worked
 	SlackConfigured bool
 	SlackButtons    bool // alerts can be confirmed or dismissed in Slack
 	EmailConfigured bool
@@ -107,7 +112,7 @@ func (m *Manager) Status(ctx context.Context) Status {
 	m.stMu.RLock()
 	st := Status{Cost: m.cost, Narrative: m.narrative, SlackConfigured: m.slackOn, SlackButtons: m.slackButtons,
 		EmailConfigured: m.emailOn, AlertRules: m.rules, WebhookSet: m.webhookOn,
-		Problems: m.problems, Unreadable: m.unreadable}
+		AIProblem: FriendlyAIError(m.aiErr), Problems: m.problems, Unreadable: m.unreadable}
 	m.stMu.RUnlock()
 
 	if cur != nil {
@@ -179,16 +184,77 @@ func SampleEdge() models.BlameEdge {
 	}
 }
 
-// PreviewNarrative writes a narrative for a sample blame with whatever generator
-// is active, so a person sees exactly what their alerts will read like.
-func (m *Manager) PreviewNarrative(ctx context.Context) (text, mode string, err error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+// AIWait is the longest a person waits for the AI on a page.
+const AIWait = 60 * time.Second
+
+// PreviewNarrative explains a sample blame, so a person sees what their alerts
+// will read like and that the provider works.
+func (m *Manager) PreviewNarrative(ctx context.Context) (models.Narrative, error) {
+	w := m.gen.Load()
+	if w.Provider == nil {
+		return w.Write(ctx, SampleEdge()), nil
+	}
+	return m.Explain(ctx, SampleEdge())
+}
+
+// ErrAIBusy means the AI is still writing something else.
+var ErrAIBusy = errors.New("the AI is still writing another explanation")
+
+// Explain asks the AI about any suspect, including ones no alert was sent for.
+// Requests cost money, so there is only ever one at a time.
+func (m *Manager) Explain(ctx context.Context, edge models.BlameEdge) (models.Narrative, error) {
+	if !m.aiMu.TryLock() {
+		return models.Narrative{}, ErrAIBusy
+	}
+	defer m.aiMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, AIWait)
 	defer cancel()
-	text, err = m.gen.Generate(ctx, SampleEdge())
-	m.stMu.RLock()
-	mode = m.narrative
-	m.stMu.RUnlock()
-	return text, mode, err
+	return m.gen.Load().Ask(ctx, edge)
+}
+
+// noteAI remembers how the latest request went, unless the settings have
+// changed since it was sent.
+func (m *Manager) noteAI(w *narrative.Writer, err error) {
+	m.stMu.Lock()
+	defer m.stMu.Unlock()
+	if m.gen.Load() == w {
+		m.aiErr = err
+	}
+}
+
+// FriendlyAIError turns an AI provider's error into something a person can act on.
+func FriendlyAIError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var se *narrative.StatusError
+	var ne *net.OpError
+	switch {
+	case errors.Is(err, ErrAIBusy):
+		return "The AI is still writing another explanation. Try again in a moment."
+	case errors.Is(err, narrative.ErrUnsafe):
+		return "The AI's reply had a link or a mention in it, so costblame didn't use it. Try again, or check the pull request's title for anything odd."
+	case errors.Is(err, context.DeadlineExceeded):
+		return "The AI took too long to answer. A smaller model may be faster."
+	case errors.As(err, &se):
+		switch {
+		case se.Code == http.StatusUnauthorized || se.Code == http.StatusForbidden:
+			return "The AI provider rejected the API key. Check that it's correct and active."
+		case se.Code == http.StatusNotFound:
+			return "The AI provider doesn't have that model, or the server address is wrong. With Ollama, download the model first."
+		case se.Code == http.StatusTooManyRequests:
+			return "The AI provider is limiting requests, or the account is out of credit."
+		case se.Code >= 500:
+			return "The AI provider is having problems. Try again later."
+		}
+	case errors.As(err, &ne):
+		return "costblame can't reach the AI server. Check the address and that it's running."
+	}
+	msg := err.Error()
+	if r := []rune(msg); len(r) > 240 {
+		msg = string(r[:240]) + "..."
+	}
+	return "The AI request failed: " + msg
 }
 
 // TestSlack sends a test message with the configured token and channel.

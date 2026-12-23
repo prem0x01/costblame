@@ -20,6 +20,7 @@
     <h2>What probably caused it</h2>
     {{if .Edges}}<p class="muted">{{if .Counts.Pending}}{{.Counts.Pending}} still need{{if eq .Counts.Pending 1}}s{{end}} a decision. {{end}}Confirm the deploy that did it and rule out the rest.</p>{{end}}
   </div>
+  {{if .Edges}}{{template "explain.html" .Explain}}{{end}}
   {{if and (not .Edges) (not .Status.HasDeploySource)}}
     <div class="empty-state">
       <p>costblame doesn't know where you deploy yet</p>

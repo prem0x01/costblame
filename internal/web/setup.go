@@ -14,7 +14,9 @@ import (
 	"github.com/prem0x01/costblame/internal/auth"
 	"github.com/prem0x01/costblame/internal/config"
 	"github.com/prem0x01/costblame/internal/live"
+	"github.com/prem0x01/costblame/internal/narrative"
 	"github.com/prem0x01/costblame/internal/settings"
+	"github.com/prem0x01/costblame/pkg/models"
 )
 
 // Setup is the running system the setup pages inspect and change. *live.Manager
@@ -23,7 +25,8 @@ type Setup interface {
 	Status(ctx context.Context) live.Status
 	Reload(ctx context.Context) error
 	VerifyCost(ctx context.Context) (live.CostStatus, error)
-	PreviewNarrative(ctx context.Context) (text, mode string, err error)
+	PreviewNarrative(ctx context.Context) (models.Narrative, error)
+	Explain(ctx context.Context, edge models.BlameEdge) (models.Narrative, error)
 	TestSlack(ctx context.Context) error
 	TestEmail(ctx context.Context) error
 	Locked(section string) bool
@@ -65,6 +68,7 @@ func firstNonEmptyStr(v ...string) string {
 
 func (h *Handler) registerSetup(mux *http.ServeMux) {
 	mux.HandleFunc("GET /setup", h.SetupIndex)
+	mux.HandleFunc("POST /blame/{id}/explain", h.ExplainBlame)
 	mux.HandleFunc("GET /setup/cost", h.SetupCost)
 	mux.HandleFunc("GET /setup/deploys", h.SetupDeploys)
 	mux.HandleFunc("GET /setup/deploys/{source}", h.SetupSource)
@@ -148,6 +152,7 @@ type simpleView struct {
 	Buttons    bool   // Slack alerts can be answered in Slack
 	ClickURL   string // where Slack should send button clicks
 	URLWarning string // why Slack may not reach ClickURL
+	Failing    string // why the latest AI explanation failed
 }
 
 type setupData struct {
@@ -166,11 +171,13 @@ type setupData struct {
 	Slack   simpleView
 	LLM     simpleView
 	Preview string // a sample narrative, after saving the AI settings
-	TestOK  string // "Test message sent", after saving Slack or email
-	Email   emailView
-	Rules   rulesView
-	Recent  []recentAlert
-	Open    string // the section of the alerts page to show open
+
+	AIDefaults string // the models used when none is entered
+	TestOK     string // "Test message sent", after saving Slack or email
+	Email      emailView
+	Rules      rulesView
+	Recent     []recentAlert
+	Open       string // the section of the alerts page to show open
 }
 
 var setupNotices = map[string]string{
@@ -586,14 +593,19 @@ func (h *Handler) extrasData(r *http.Request) setupData {
 		Buttons: d.Live.SlackButtons, ClickURL: base + "/webhooks/slack", URLWarning: warn}
 	lv, _ := h.settings.View(ctx, config.SecLLM)
 	d.LLM = simpleView{Locked: h.setup.Locked(config.SecLLM), Configured: d.Live.Narrative != "template", View: lv,
-		Provider: lv.Values["provider"], Model: lv.Values["model"], BaseURL: lv.Values["base_url"], Problem: d.Live.Problems[config.SecLLM]}
+		Provider: lv.Values["provider"], Model: lv.Values["model"], BaseURL: lv.Values["base_url"], Problem: d.Live.Problems[config.SecLLM], Failing: d.Live.AIProblem}
+	d.AIDefaults = narrative.DefaultAnthropicModel + ", " + live.DefaultOpenAIModel + " or " + live.DefaultOllamaModel
 	h.alertsData(r, &d)
 	return d
 }
 
 // SetupExtras handles GET /setup/extras.
 func (h *Handler) SetupExtras(w http.ResponseWriter, r *http.Request) {
-	h.render(w, http.StatusOK, "setup_extras.html", h.extrasData(r))
+	d := h.extrasData(r)
+	if r.URL.Query().Get("open") == "ai" {
+		d.Open = "llm"
+	}
+	h.render(w, http.StatusOK, "setup_extras.html", d)
 }
 
 var signingSecretRE = regexp.MustCompile(`^[A-Za-z0-9]{16,128}$`)
@@ -686,8 +698,18 @@ func (h *Handler) LLMSave(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "The server address must start with http:// or https://.")
 		return
 	}
+	// A saved key is never shown, so it must not be sent to a different company or
+	// server just because the settings next to it were changed.
+	save := h.settings.Save
+	if key == "" && cur.Values["api_key"] != "" && (provider != cur.Values["provider"] || !sameServer(baseURL, cur.Values["base_url"])) {
+		if provider == "anthropic" || provider == "openai" {
+			fail(http.StatusBadRequest, "Enter the API key again, because the provider or server address changed.")
+			return
+		}
+		save = h.settings.Replace
+	}
 	in := map[string]string{"provider": provider, "api_key": key, "model": strings.TrimSpace(r.PostFormValue("model")), "base_url": baseURL}
-	if err := h.settings.Save(ctx, config.SecLLM, in, auth.FromContext(ctx).Actor().Name); err != nil {
+	if err := save(ctx, config.SecLLM, in, auth.FromContext(ctx).Actor().Name); err != nil {
 		slog.Error("setup: saving llm", "err", err)
 		fail(http.StatusInternalServerError, "Something went wrong. Try again.")
 		return
@@ -697,23 +719,24 @@ func (h *Handler) LLMSave(w http.ResponseWriter, r *http.Request) {
 		slog.Error("setup: applying", "err", err)
 	}
 	d := h.extrasData(r)
-	text, _, err := h.setup.PreviewNarrative(ctx)
+	d.Open = "llm"
+	allowSlowReply(w)
+	n, err := h.setup.PreviewNarrative(ctx)
 	if err != nil {
 		slog.Warn("setup: narrative preview failed", "err", err)
-		d.Error = "The AI provider didn't answer: " + trimErr(err) + " Alerts will use plain templates until this works."
+		d.LLM.Failing = "" // said once, at the top
+		d.Error = "Saved, but the test failed. " + live.FriendlyAIError(err) + " Until this works, alerts use the fixed sentence."
 		h.render(w, http.StatusBadGateway, "setup_extras.html", d)
 		return
 	}
-	d.Preview = text
+	d.Preview, d.LLM.Failing = n.Text, ""
 	h.render(w, http.StatusOK, "setup_extras.html", d)
 }
 
-func trimErr(err error) string {
-	s := err.Error()
-	if len(s) > 240 {
-		s = s[:240] + "…"
-	}
-	return s
+// sameServer compares two server addresses, ignoring how they were typed.
+func sameServer(a, b string) bool {
+	norm := func(s string) string { return strings.ToLower(strings.TrimRight(strings.TrimSpace(s), "/")) }
+	return norm(a) == norm(b)
 }
 
 // LLMDisconnect handles POST /admin/setup/llm/disconnect.

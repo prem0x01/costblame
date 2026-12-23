@@ -46,7 +46,7 @@ type Manager struct {
 	set   *settings.Service
 	sm    *correlate.ServiceMap
 
-	gen   *swapGenerator
+	gen   atomic.Pointer[narrative.Writer]
 	out   *alert.Outbox
 	hooks atomic.Pointer[map[string]http.Handler]
 
@@ -58,6 +58,7 @@ type Manager struct {
 	cons    map[string]*consumer
 
 	collectMu sync.Mutex // one cost collection at a time (they cost money)
+	aiMu      sync.Mutex // one explanation asked for by a person at a time
 
 	// Replaceable for tests and for custom cost providers; see the Set* methods.
 	newCostSource func(context.Context, config.CostConfig) (collect.CostSource, error)
@@ -69,6 +70,7 @@ type Manager struct {
 	stMu      sync.RWMutex
 	cost      CostStatus
 	narrative string
+	aiErr     error // why the latest request to the AI provider failed
 	slackOn   bool
 	costFails int       // failed checks in a row
 	costKnown time.Time // last success, by this or an earlier run; zero if it never worked
@@ -92,12 +94,13 @@ func New(base *config.Config, store Store, set *settings.Service) (*Manager, err
 	}
 	m := &Manager{
 		base: base, store: store, set: set, sm: sm,
-		gen: &swapGenerator{}, out: alert.NewOutbox(store),
+		out:  alert.NewOutbox(store),
 		cons: map[string]*consumer{}, problems: map[string]string{}, unreadable: map[string][]string{},
 		newCostSource: buildCostSource, slackTest: testSlack, emailTest: testEmail, verifyEvery: defaultVerifyEvery,
 	}
 	empty := map[string]http.Handler{}
 	m.hooks.Store(&empty)
+	m.gen.Store(&narrative.Writer{})
 	return m, nil
 }
 
@@ -117,10 +120,16 @@ func (m *Manager) SetEmailTester(f func(context.Context, config.EmailConfig) err
 // Start; without it alerts have no working buttons and Slack gets a 404.
 func (m *Manager) SetSlackReviewer(f slacknotify.Reviewer) { m.slackReview = f }
 
-// Generator and Notifier return stable handles for the correlation engine; what
+// Narrator and Notifier return stable handles for the correlation engine; what
 // they delegate to changes on Reload.
-func (m *Manager) Generator() correlate.NarrativeGenerator { return m.gen }
-func (m *Manager) Notifier() correlate.Notifier            { return m.out }
+func (m *Manager) Narrator() correlate.Narrator { return narrator{m} }
+func (m *Manager) Notifier() correlate.Notifier { return m.out }
+
+type narrator struct{ m *Manager }
+
+func (n narrator) Write(ctx context.Context, e models.BlameEdge) models.Narrative {
+	return n.m.gen.Load().Write(ctx, e)
+}
 
 // Start applies the configuration for the first time and begins collecting. The
 // parts run until ctx ends.
@@ -173,14 +182,16 @@ func (m *Manager) reload(ctx context.Context, first bool) error {
 	problems := map[string]string{}
 
 	if changed(func(c *config.Config) any { return c.LLM }) {
-		g, mode, err := buildNarrativeGenerator(eff.LLM)
+		p, mode, err := buildNarrator(eff.LLM)
 		if err != nil {
 			problems[config.SecLLM] = err.Error()
-			g, mode = &narrative.NoopGenerator{}, "template"
+			p, mode = nil, "template"
 		}
-		m.gen.set(g)
+		w := &narrative.Writer{Provider: p, Name: mode}
+		w.Report = func(err error) { m.noteAI(w, err) }
 		m.stMu.Lock()
-		m.narrative = mode
+		m.gen.Store(w)
+		m.narrative, m.aiErr = mode, nil
 		m.stMu.Unlock()
 	}
 	if changed(func(c *config.Config) any { return []any{c.Notify, c.Server.PublicURL} }) {
@@ -583,17 +594,4 @@ func (m *Manager) VerifyCost(ctx context.Context) (CostStatus, error) {
 		m.stMu.Unlock()
 	}
 	return m.CostStatus(), err
-}
-
-// ---- swappable handles ----
-
-type swapGenerator struct{ v atomic.Pointer[genBox] }
-type genBox struct{ g correlate.NarrativeGenerator }
-
-func (s *swapGenerator) set(g correlate.NarrativeGenerator) { s.v.Store(&genBox{g}) }
-func (s *swapGenerator) Generate(ctx context.Context, e models.BlameEdge) (string, error) {
-	if b := s.v.Load(); b != nil {
-		return b.g.Generate(ctx, e)
-	}
-	return (&narrative.NoopGenerator{}).Generate(ctx, e)
 }

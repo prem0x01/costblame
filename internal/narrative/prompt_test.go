@@ -1,7 +1,6 @@
 package narrative
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +25,7 @@ func TestDeployTiming(t *testing.T) {
 	}
 }
 
-func TestNoopNarrativeNeverPrintsEmptyPlaceholders(t *testing.T) {
+func TestTemplateNeverPrintsEmptyPlaceholders(t *testing.T) {
 	snap := &models.CostSnapshot{Service: "AWS Lambda", DeltaPct: 156, PrevAmountUSD: 160, AmountUSD: 410, PeriodStart: time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)}
 	for _, tc := range []struct {
 		deploy models.DeployEvent
@@ -38,10 +37,7 @@ func TestNoopNarrativeNeverPrintsEmptyPlaceholders(t *testing.T) {
 	} {
 		d := tc.deploy
 		d.OccurredAt = snap.PeriodStart.Add(-6 * time.Hour)
-		got, err := (&NoopGenerator{}).Generate(context.Background(), models.BlameEdge{CostSnapshot: snap, DeployEvent: &d, ConfidenceScore: 0.8})
-		if err != nil {
-			t.Fatal(err)
-		}
+		got := Template(models.BlameEdge{CostSnapshot: snap, DeployEvent: &d, ConfidenceScore: 0.8})
 		if !strings.Contains(got, tc.want) || strings.Contains(got, "PR #0") || strings.Contains(got, `""`) || strings.Contains(got, "@ ") {
 			t.Errorf("narrative %q, want it to contain %q and no empty placeholders", got, tc.want)
 		}

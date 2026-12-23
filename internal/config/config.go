@@ -250,7 +250,7 @@ type ArgoCDSourceConfig struct {
 //   - ""          — auto-detect from whichever of the above env vars is set;
 //     falls back to template narratives when none are
 //
-// New providers plug in by implementing correlate.NarrativeGenerator.
+// New providers plug in by implementing narrative.Provider.
 type LLMConfig struct {
 	Provider string `mapstructure:"provider"`
 	APIKey   string `mapstructure:"api_key"`

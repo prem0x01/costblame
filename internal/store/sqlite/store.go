@@ -546,12 +546,13 @@ func (s *Store) SaveBlameEdges(ctx context.Context, edges []models.BlameEdge) er
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO blame_edges
 			(id, cost_snapshot_id, deploy_event_id, confidence_score,
-			 confidence_factors, narrative, status, created_at)
-		VALUES (?,?,?,?,?,?,?,?)
+			 confidence_factors, narrative, narrative_by, status, created_at)
+		VALUES (?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(cost_snapshot_id, deploy_event_id) DO UPDATE SET
 			confidence_score   = excluded.confidence_score,
 			confidence_factors = excluded.confidence_factors,
 			narrative          = CASE WHEN excluded.narrative != '' THEN excluded.narrative ELSE blame_edges.narrative END,
+			narrative_by       = CASE WHEN excluded.narrative != '' THEN excluded.narrative_by ELSE blame_edges.narrative_by END,
 			status             = excluded.status
 		WHERE blame_edges.status = 'pending'`)
 	if err != nil {
@@ -566,7 +567,7 @@ func (s *Store) SaveBlameEdges(ctx context.Context, edges []models.BlameEdge) er
 		}
 		_, err = stmt.ExecContext(ctx,
 			e.ID.String(), e.CostSnapshotID.String(), e.DeployEventID.String(),
-			e.ConfidenceScore, string(factors), e.Narrative, string(e.Status), e.CreatedAt.UTC(),
+			e.ConfidenceScore, string(factors), e.Narrative, e.NarrativeBy, string(e.Status), e.CreatedAt.UTC(),
 		)
 		if err != nil {
 			return err
@@ -756,13 +757,25 @@ func scanDeployEvents(rows *sql.Rows) ([]models.DeployEvent, error) {
 	return events, rows.Err()
 }
 
+// SetNarrative replaces an edge's explanation, whatever its status.
+func (s *Store) SetNarrative(ctx context.Context, id uuid.UUID, n models.Narrative) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE blame_edges SET narrative = ?, narrative_by = ? WHERE id = ?`, n.Text, n.By, id.String())
+	if err != nil {
+		return err
+	}
+	if c, err := res.RowsAffected(); err == nil && c == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
 // blameEdgeSelectJoined selects a blame edge alongside its cost snapshot and
 // deploy event rows, so callers get the denormalized BlameEdge.CostSnapshot /
 // BlameEdge.DeployEvent fields populated on read (see models.BlameEdge).
 // Callers append a WHERE/ORDER/LIMIT clause.
 const blameEdgeSelectJoined = `
 	SELECT be.id, be.cost_snapshot_id, be.deploy_event_id, be.confidence_score,
-	       be.confidence_factors, be.narrative, be.status, be.created_at,
+	       be.confidence_factors, be.narrative, be.narrative_by, be.status, be.created_at,
 	       be.reviewed_by, be.reviewed_at,
 	       cs.collected_at, cs.period_start, cs.period_end, cs.source, cs.service,
 	       cs.region, cs.tags, cs.amount_usd, cs.prev_amount_usd, cs.delta_usd,
@@ -791,7 +804,7 @@ func scanBlameEdgesWithJoins(rows *sql.Rows) ([]models.BlameEdge, error) {
 
 		if err := rows.Scan(
 			&id, &snapshotID, &deployID, &e.ConfidenceScore,
-			&factorsJSON, &e.Narrative, &status, &e.CreatedAt,
+			&factorsJSON, &e.Narrative, &e.NarrativeBy, &status, &e.CreatedAt,
 			&e.ReviewedBy, &reviewedAt,
 			&snap.CollectedAt, &snap.PeriodStart, &snap.PeriodEnd, &snap.Source, &snap.Service,
 			&snap.Region, &snapTagsJSON, &snap.AmountUSD, &snap.PrevAmountUSD, &snap.DeltaUSD,

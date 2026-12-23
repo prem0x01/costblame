@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/prem0x01/costblame/internal/api/handlers"
 	"github.com/prem0x01/costblame/internal/auth"
 	"github.com/prem0x01/costblame/internal/demo"
@@ -24,6 +26,7 @@ type Store interface {
 	RecentDeploys(ctx context.Context, limit int) ([]models.DeployEvent, error)
 	DeployCount(ctx context.Context) (int, error)
 	RecentAlerts(ctx context.Context, limit int) ([]models.AlertRecord, error)
+	SetNarrative(ctx context.Context, id uuid.UUID, n models.Narrative) error
 }
 
 // Handler serves the costblame HTML UI.

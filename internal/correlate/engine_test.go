@@ -62,8 +62,8 @@ func (h *hookStore) SaveBlameEdges(ctx context.Context, edges []models.BlameEdge
 
 type fakeGenerator struct{ narrative string }
 
-func (g *fakeGenerator) Generate(ctx context.Context, edge models.BlameEdge) (string, error) {
-	return g.narrative, nil
+func (g *fakeGenerator) Write(ctx context.Context, edge models.BlameEdge) models.Narrative {
+	return models.Narrative{Text: g.narrative, By: "fake"}
 }
 
 // fakeNotifier records deliveries; while fail is set it rejects every send.

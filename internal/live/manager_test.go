@@ -265,9 +265,9 @@ func TestVerifyCost_ReportsAndRateLimits(t *testing.T) {
 
 func TestPreviewNarrative_UsesTheActiveGenerator(t *testing.T) {
 	e := newEnv(t, nil)
-	text, mode, err := e.m.PreviewNarrative(context.Background())
-	if err != nil || mode != "template" || text == "" {
-		t.Errorf("template preview = %q, %q, %v", text, mode, err)
+	n, err := e.m.PreviewNarrative(context.Background())
+	if err != nil || n.By != "" || n.Text == "" {
+		t.Errorf("template preview = %+v, %v", n, err)
 	}
 }
 

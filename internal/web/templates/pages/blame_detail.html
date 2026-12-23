@@ -11,9 +11,9 @@
 </div>
 
 <div class="summary">
-    {{if $e.Narrative}}<p>{{$e.Narrative}}</p>
-    {{else if and $a $d}}<p>{{$a.Service}} spend rose {{signedMoney $a.DeltaUSD}}{{per $a.Granularity}} ({{signedPct $a.DeltaPct}}). This deploy landed {{lead $d.OccurredAt $a.PeriodStart}} it and is a <strong>{{confidenceLabel $e.ConfidenceScore | lower}}</strong> at {{pct $e.ConfidenceScore}} confidence. It stayed below the alert threshold, so no alert was sent.</p>
+    {{if $e.Narrative}}{{else if and $a $d}}<p>{{$a.Service}} spend rose {{signedMoney $a.DeltaUSD}}{{per $a.Granularity}} ({{signedPct $a.DeltaPct}}). This deploy landed {{lead $d.OccurredAt $a.PeriodStart}} it and is a <strong>{{confidenceLabel $e.ConfidenceScore | lower}}</strong> at {{pct $e.ConfidenceScore}} confidence. It stayed below the alert threshold, so no alert was sent.</p>
     {{else}}<p>The spike or the deploy for this suspect is no longer stored.</p>{{end}}
+  {{template "explain.html" .Explain}}
 </div>
 
 {{if $a}}

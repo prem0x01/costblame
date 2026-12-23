@@ -47,6 +47,9 @@ func Describe(a models.Alert) Message {
 				}
 			}
 			fact("Confidence", fmt.Sprintf("%.0f%%", e.ConfidenceScore*100))
+			if e.Narrative != "" && e.NarrativeBy != "" {
+				fact("Explanation", "Written by AI. Check it before acting on it.")
+			}
 		}
 
 	case models.AlertUnexplained:

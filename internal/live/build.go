@@ -148,14 +148,20 @@ type webhookSource interface {
 	http.Handler
 }
 
-// buildNarrativeGenerator selects the LLM adapter for the configured provider.
+// Models used when none is configured.
+const (
+	DefaultOpenAIModel = "gpt-4o-mini"
+	DefaultOllamaModel = "llama3.1"
+)
+
+// buildNarrator selects the LLM adapter for the configured provider.
 // With no provider set, it auto-detects from whichever conventional env var is
 // present (ANTHROPIC_API_KEY, OPENAI_API_KEY, OLLAMA_HOST). A missing key
 // degrades to template narratives instead of failing — costblame never
 // requires an LLM to run. The returned string is the effective mode
 // ("template", "anthropic", "openai", "ollama"), surfaced in the web UI's
 // system status so an operator can see what's actually active.
-func buildNarrativeGenerator(cfg config.LLMConfig) (correlate.NarrativeGenerator, string, error) {
+func buildNarrator(cfg config.LLMConfig) (narrative.Provider, string, error) {
 	provider := cfg.Provider
 	if provider == "" || provider == "auto" {
 		provider = detectLLMProvider(cfg)
@@ -167,13 +173,13 @@ func buildNarrativeGenerator(cfg config.LLMConfig) (correlate.NarrativeGenerator
 	switch provider {
 	case "none":
 		slog.Info("no LLM configured — using template narratives")
-		return &narrative.NoopGenerator{}, "template", nil
+		return nil, "template", nil
 
 	case "anthropic":
 		key := firstNonEmpty(cfg.APIKey, os.Getenv("ANTHROPIC_API_KEY"))
 		if key == "" {
 			slog.Warn("llm.provider is anthropic but no API key found — using template narratives")
-			return &narrative.NoopGenerator{}, "template", nil
+			return nil, "template", nil
 		}
 		return narrative.New(key, cfg.Model), "anthropic", nil
 
@@ -182,24 +188,24 @@ func buildNarrativeGenerator(cfg config.LLMConfig) (correlate.NarrativeGenerator
 		base := firstNonEmpty(cfg.BaseURL, os.Getenv("OPENAI_BASE_URL"), "https://api.openai.com/v1")
 		if key == "" && base == "https://api.openai.com/v1" {
 			slog.Warn("llm.provider is openai but no API key found — using template narratives")
-			return &narrative.NoopGenerator{}, "template", nil
+			return nil, "template", nil
 		}
 		model := cfg.Model
 		if model == "" {
 			if base != "https://api.openai.com/v1" {
 				return nil, "", fmt.Errorf("llm.model is required when using a custom base_url (%s)", base)
 			}
-			model = "gpt-4o-mini"
+			model = DefaultOpenAIModel
 		}
 		return narrative.NewOpenAICompatible(base, key, model), "openai", nil
 
 	case "ollama":
 		base := firstNonEmpty(cfg.BaseURL, ollamaBaseURL(os.Getenv("OLLAMA_HOST")), "http://localhost:11434/v1")
-		model := firstNonEmpty(cfg.Model, "llama3.1")
+		model := firstNonEmpty(cfg.Model, DefaultOllamaModel)
 		return narrative.NewOpenAICompatible(base, cfg.APIKey, model), "ollama", nil
 
 	default:
-		return nil, "", fmt.Errorf("unknown llm provider %q — built-in: anthropic, openai, ollama, none; add your own by implementing correlate.NarrativeGenerator", cfg.Provider)
+		return nil, "", fmt.Errorf("unknown llm provider %q — built-in: anthropic, openai, ollama, none; add your own by implementing narrative.Provider", cfg.Provider)
 	}
 }
 

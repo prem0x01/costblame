@@ -27,9 +27,9 @@
     <a class="btn" href="/setup/extras">{{if .Live.AlertsOn}}Manage{{else}}Add{{end}}</a>
   </div>
   <div class="tool">
-    <div class="tool-main"><h3>AI explanations {{if ne .Live.Narrative "template"}}<span class="pill pill-done">{{.Live.Narrative}}</span>{{else}}<span class="pill pill-neutral">Optional</span>{{end}}</h3>
-    <p class="muted">Spikes explained in a short written note instead of a fixed sentence.</p></div>
-    <a class="btn" href="/setup/extras">{{if ne .Live.Narrative "template"}}Manage{{else}}Add{{end}}</a>
+    <div class="tool-main"><h3>AI explanations {{if ne .Live.Narrative "template"}}<span class="pill pill-done">On</span>{{else}}<span class="pill pill-neutral">Optional</span>{{end}}</h3>
+    <p class="muted">A short written explanation for each spike, from Anthropic, OpenAI or a model on your own server.</p></div>
+    <a class="btn" href="/setup/extras?open=ai#ai">{{if ne .Live.Narrative "template"}}Manage{{else}}Add{{end}}</a>
   </div>
 </div>
 <p class="more-link"><a class="link-quiet" href="/setup/deploys">Connect another deploy tool</a></p>

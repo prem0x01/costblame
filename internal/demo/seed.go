@@ -188,7 +188,7 @@ func seed(ctx context.Context, store *sqlitestore.Store, now time.Time) error {
 		return nil
 	}
 
-	engine := correlate.NewEngine(store, &narrative.NoopGenerator{}, demoNotifier{}, time.Minute, 0.10).WithRescoreWindow(0)
+	engine := correlate.NewEngine(store, &narrative.Writer{}, demoNotifier{}, time.Minute, 0.10).WithRescoreWindow(0)
 
 	// Round 1: history and the older spike, scored and confirmed.
 	var history []models.CostSnapshot

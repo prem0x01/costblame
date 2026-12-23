@@ -35,6 +35,12 @@ const (
 	DeployStatusRolledBack DeployStatus = "rolled_back"
 )
 
+// Narrative is an explanation and who wrote it.
+type Narrative struct {
+	Text string
+	By   string // AI provider; empty for costblame's own fixed wording
+}
+
 // BlameStatus tracks the lifecycle of a blame edge from creation to resolution.
 type BlameStatus string
 
@@ -159,6 +165,7 @@ type BlameEdge struct {
 	ConfidenceScore   float64            `db:"confidence_score"    json:"confidence_score"`
 	ConfidenceFactors []ConfidenceFactor `db:"confidence_factors"  json:"confidence_factors"`
 	Narrative         string             `db:"narrative"           json:"narrative"`
+	NarrativeBy       string             `db:"narrative_by"        json:"narrative_by,omitempty"` // AI provider that wrote it; empty for fixed wording
 	Status            BlameStatus        `db:"status"              json:"status"`
 	CreatedAt         time.Time          `db:"created_at"          json:"created_at"`
 	// ReviewedBy names who confirmed or dismissed the edge (a username, or

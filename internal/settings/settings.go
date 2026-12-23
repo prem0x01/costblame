@@ -157,9 +157,22 @@ func (s *Service) View(ctx context.Context, section string) (View, error) {
 // secret keeps the stored one (the UI never shows secrets, so a blank box means
 // "unchanged"); a blank ordinary field clears it.
 func (s *Service) Save(ctx context.Context, section string, in map[string]string, actor string) error {
+	return s.save(ctx, section, in, actor, true)
+}
+
+// Replace is Save without keeping anything stored before: a secret left blank is
+// forgotten. Use it when the section now points somewhere the old one must not go.
+func (s *Service) Replace(ctx context.Context, section string, in map[string]string, actor string) error {
+	return s.save(ctx, section, in, actor, false)
+}
+
+func (s *Service) save(ctx context.Context, section string, in map[string]string, actor string, keep bool) error {
 	cur, _, err := s.raw(ctx, section)
 	if err != nil {
 		return err
+	}
+	if !keep {
+		cur = nil
 	}
 	out := map[string]string{}
 	for _, f := range Schemas[section] {

@@ -511,6 +511,18 @@ td.spark-cell { width: 142px; padding-block: 10px; }
 .evidence .none .arc-key { background: var(--line-2); }
 .reviewed { font-size: 13.5px; color: var(--muted); }
 
+.explain:empty, .explain:not(:has(*)) { display: none; }
+.explain { margin: 0 0 24px; max-width: 78ch; }
+.explain.has-text { padding: 2px 0 2px 18px; border-left: 2px solid var(--line-2); }
+.explain-text { font-size: 18px; line-height: 1.5; margin: 0; text-wrap: pretty; }
+.explain-error { margin: 0; font-weight: 600; }
+.explain-text + .explain-error, .explain > * + .explain-foot { margin-top: 10px; }
+.explain-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 14px; line-height: 1.45; color: var(--muted); }
+.explain .btn-link { color: var(--action); }
+.explain .when-busy, .explain .htmx-request .when-idle { display: none; }
+.explain .htmx-request .when-busy { display: inline; }
+.explain .htmx-request { cursor: progress; opacity: 0.7; }
+.summary .explain { margin: 0; }
 .summary { font-size: 18px; line-height: 1.5; max-width: 66ch; margin: 0 0 36px; text-wrap: pretty; }
 .two-col { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr); gap: 64px; align-items: start; margin-top: 56px; }
 .two-col aside > * + * { margin-top: 40px; }

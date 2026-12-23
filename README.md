@@ -91,7 +91,7 @@ Six steps, fully automatic:
 |------|-----------|-------------------|---------|
 | 💸 Billing source | `collect.CostSource` | AWS Cost Explorer | Any cloud or FinOps platform with a cost API |
 | 🚀 Deploy events | `collect.DeploySource` | GitHub Actions · GitLab CI · ArgoCD | Any CI/CD that can send a webhook |
-| 🧠 Narratives | `correlate.NarrativeGenerator` | Anthropic · OpenAI · Ollama (local) · any OpenAI-compatible endpoint · template fallback | Any LLM provider — or none |
+| 🧠 Narratives | `narrative.Provider` | Anthropic · OpenAI · Ollama (local) · any OpenAI-compatible endpoint · template fallback | Any LLM provider — or none |
 | 📣 Alerts | `notify.Notifier` | Email (SMTP) · Slack · generic outbound webhook | Anything that accepts an HTTP POST |
 
 The correlation engine — the part that actually answers *"who did this?"* — depends only on these interfaces. It doesn't know or care which cloud, which CI, or which model you use.
@@ -205,7 +205,7 @@ The engine is built to be re-run safely. An edge is identified by its `(anomaly,
 
 ### ❺ Narrative + alert
 
-For high-confidence edges only, the engine asks the `NarrativeGenerator` for a 2–3 sentence explanation written for a human at 9am: what spiked, by how much, which deploy is implicated, and what to consider doing. The generator is whichever LLM adapter you configured — Anthropic, OpenAI, a local Ollama model, any OpenAI-compatible endpoint — or the built-in template that needs no network calls at all. The result is sent through every configured `notify.Notifier` in turn; a failing notifier is logged and never stops the others. The alert links to the suspected pull request or commit: Slack links its name, and the webhook sends it as `change_url` (empty when costblame has no page to point at).
+Every alert about a likely cause comes with a 2–3 sentence explanation: what spiked, by how much, what the deploy changed, and what to check next. Without an LLM it is a fixed sentence that needs no network calls. With one (Anthropic, OpenAI, a local Ollama model, any OpenAI-compatible endpoint) it is written for that spike, and people can also press **Explain with AI** for any suspect in the UI. If the LLM is down or slow, the alert goes out on time with the fixed sentence. The result is sent through every configured `notify.Notifier` in turn; a failing notifier is logged and never stops the others. The alert links to the suspected pull request or commit: Slack links its name, and the webhook sends it as `change_url` (empty when costblame has no page to point at).
 
 Alerts are delivered through an outbox that tracks each destination separately. If one is down it is retried with growing waits (from a minute up to an hour) for 48 hours, without holding up the others or making them repeat. A deploy is named once per spike, however many days the spike lasts. Delivery is at-least-once: a crash between sending and recording can repeat an alert.
 
@@ -724,7 +724,11 @@ Leave `llm.provider` empty and costblame auto-detects from your environment:
 | `llm.base_url` | any OpenAI-compatible endpoint — Groq, Mistral, OpenRouter, vLLM, LM Studio, … |
 | nothing | clean template narratives — no LLM calls, ever |
 
-Pin a provider explicitly with `llm.provider` and override the model with `llm.model` (or `COSTBLAME_LLM_MODEL`).
+Pin a provider explicitly with `llm.provider` and override the model with `llm.model` (or `COSTBLAME_LLM_MODEL`). In the UI it is under **Alerts & AI → AI-written explanations**, with a sample to check that it works.
+
+The LLM only writes the explanation. Finding spikes, scoring deploys and deciding whether to alert never use it. For each explanation it receives the service, its costs and cost tags, the pull request's number, title, author and team, the repository, environment and deploy time, up to five changed file names, and the reasons for the score. It never receives code or credentials.
+
+Pull request titles are written by anyone who can open one, so they are passed as data and not as instructions, and a reply containing a link, a web address, a mention or markup is thrown away. That stops a hostile title from putting a link in your alerts; it can't guarantee that the wording is right. Explanations are marked as written by AI, and `narrative_by` in the API names the provider.
 
 ### Alerts: email, Slack, anything
 
@@ -797,7 +801,7 @@ type DeploySource interface {
 }
 
 // A narrative generator — any LLM, or none.
-type NarrativeGenerator interface {
+type Provider interface { // narrative.Provider; replies are checked for you
     Generate(ctx context.Context, edge models.BlameEdge) (string, error)
 }
 
@@ -842,7 +846,7 @@ No and no. MIT-licensed, self-hosted, yours.
 - **`internal/collect/gitlab` / `internal/collect/argocd`** — deploy adapters for GitLab CI pipeline events and ArgoCD sync events, following the same two-phase pattern.
 - **`internal/correlate/engine`** — the main loop: finds unblamed anomalies, scores deploy candidates, persists edges, triggers narratives and alerts.
 - **`internal/correlate/scorer`** — stateless, fully testable scoring logic. The `HistoryReader` interface is injected, so the scorer never touches the store directly.
-- **`internal/narrative`** — the `NarrativeGenerator` adapters: Anthropic, OpenAI-compatible (hosted or local), and a template fallback.
+- **`internal/narrative`** — the `Provider` adapters (Anthropic, OpenAI-compatible), the checks on what they return, and the fixed-sentence fallback.
 - **`internal/store/sqlite`** — embedded storage, WAL mode. Three tables: `cost_snapshots`, `deploy_events`, `blame_edges`.
 - **`internal/api`** — stdlib HTTP server (Go 1.22 pattern routing).
 - **`internal/tui`** — interactive terminal UI: blame timeline with drill-down.
