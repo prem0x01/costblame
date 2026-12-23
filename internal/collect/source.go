@@ -21,6 +21,17 @@ type CostSource interface {
 	Collect(ctx context.Context, from, to time.Time) ([]models.CostSnapshot, error)
 }
 
+// HistorySource is a CostSource that can also hand over the baseline it read to
+// judge the period. Keeping it costs nothing extra (the data was already
+// fetched) and gives a new connection a trend to show straight away.
+type HistorySource interface {
+	CostSource
+
+	// CollectWithHistory is Collect plus the spend before from, one snapshot per
+	// service and day, none of them flagged.
+	CollectWithHistory(ctx context.Context, from, to time.Time) (current, history []models.CostSnapshot, err error)
+}
+
 // DeploySource provides a stream of deployment events.
 // Implementations are either webhook receivers (push model) or API pollers (pull model).
 type DeploySource interface {

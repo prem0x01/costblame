@@ -23,6 +23,13 @@ type Store interface {
 	// SaveCostSnapshots bulk-upserts cost snapshots (see SaveCostSnapshot).
 	SaveCostSnapshots(ctx context.Context, ss []models.CostSnapshot) error
 
+	// SaveCostHistory stores spend from before costblame was watching. It never
+	// flags anything, and never changes a snapshot already flagged as a spike.
+	SaveCostHistory(ctx context.Context, ss []models.CostSnapshot) error
+
+	// SpendSince returns every service's spend per period from the given time on.
+	SpendSince(ctx context.Context, from time.Time) ([]models.ServiceDay, error)
+
 	// UnblamedAnomalies returns anomalous cost snapshots that have no BlameEdge yet.
 	UnblamedAnomalies(ctx context.Context) ([]models.CostSnapshot, error)
 
@@ -46,6 +53,12 @@ type Store interface {
 
 	// DeploysBetween returns deploy events whose OccurredAt falls in [from, to].
 	DeploysBetween(ctx context.Context, from, to time.Time) ([]models.DeployEvent, error)
+
+	// RecentDeploys returns the newest deploy events, up to limit.
+	RecentDeploys(ctx context.Context, limit int) ([]models.DeployEvent, error)
+
+	// DeployCount returns how many deploys have been received.
+	DeployCount(ctx context.Context) (int, error)
 
 	// --- BlameEdge ---
 

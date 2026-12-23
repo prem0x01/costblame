@@ -92,6 +92,13 @@ func (s *CESource) Name() string { return sourceName }
 // Collect fetches per-service costs for [from, to] and builds CostSnapshot records.
 // It also fetches the preceding equivalent window to compute deltas and detect anomalies.
 func (s *CESource) Collect(ctx context.Context, from, to time.Time) ([]models.CostSnapshot, error) {
+	current, _, err := s.CollectWithHistory(ctx, from, to)
+	return current, err
+}
+
+// CollectWithHistory implements collect.HistorySource: Collect, plus the daily
+// baseline it fetched along the way. It makes no additional requests.
+func (s *CESource) CollectWithHistory(ctx context.Context, from, to time.Time) (current, past []models.CostSnapshot, err error) {
 	periodLen := to.Sub(from)
 	baselineFrom := from.Add(-time.Duration(s.lookbackDays) * 24 * time.Hour)
 	baselineTo := from
@@ -116,10 +123,10 @@ func (s *CESource) Collect(ctx context.Context, from, to time.Time) ([]models.Co
 	curResult := <-curCh
 	baseResult := <-baseCh
 	if curResult.err != nil {
-		return nil, fmt.Errorf("fetching current costs: %w", curResult.err)
+		return nil, nil, fmt.Errorf("fetching current costs: %w", curResult.err)
 	}
 	if baseResult.err != nil {
-		return nil, fmt.Errorf("fetching baseline costs: %w", baseResult.err)
+		return nil, nil, fmt.Errorf("fetching baseline costs: %w", baseResult.err)
 	}
 
 	// One observation per service per baseline day; days with no billing row are
@@ -130,7 +137,7 @@ func (s *CESource) Collect(ctx context.Context, from, to time.Time) ([]models.Co
 	prevPeriodFrom := from.Add(-periodLen)
 	prevRows, err := s.fetchCosts(ctx, prevPeriodFrom, from)
 	if err != nil {
-		return nil, fmt.Errorf("fetching previous period costs: %w", err)
+		return nil, nil, fmt.Errorf("fetching previous period costs: %w", err)
 	}
 	prevMap := buildTotalMap(prevRows)
 
@@ -173,7 +180,38 @@ func (s *CESource) Collect(ctx context.Context, from, to time.Time) ([]models.Co
 			"services", learning, "min_history_days", s.detector.MinHistory)
 	}
 	s.attributeTags(ctx, from, to, snapshots)
-	return snapshots, nil
+	return snapshots, s.historySnapshots(history), nil
+}
+
+// historySnapshots turns the baseline into plain, unflagged snapshots. Hourly
+// baselines are skipped: they have no per-day rows to match later polls against.
+func (s *CESource) historySnapshots(series map[string][]observation) []models.CostSnapshot {
+	if s.granularity != cetypes.GranularityDaily {
+		return nil
+	}
+	now := time.Now().UTC()
+	var out []models.CostSnapshot
+	for svc, days := range series {
+		prev := 0.0
+		for i, o := range days {
+			end := o.Day.AddDate(0, 0, 1)
+			snap := models.CostSnapshot{
+				ID:          models.SnapshotID(sourceName, svc, o.Day, end, models.GranularityDaily),
+				CollectedAt: now, PeriodStart: o.Day, PeriodEnd: end,
+				Source: sourceName, Service: svc, Region: s.region, Tags: map[string]string{},
+				AmountUSD: o.Amount, Granularity: models.GranularityDaily,
+			}
+			if i > 0 { // the first day has nothing before it to compare with
+				snap.PrevAmountUSD, snap.DeltaUSD = prev, o.Amount-prev
+				if prev > 0 {
+					snap.DeltaPct = (o.Amount - prev) / prev * 100
+				}
+			}
+			prev = o.Amount
+			out = append(out, snap)
+		}
+	}
+	return out
 }
 
 // ceRow is a raw row returned by Cost Explorer before enrichment.

@@ -24,6 +24,7 @@ import (
 // Store is what the running parts persist to.
 type Store interface {
 	SaveCostSnapshots(ctx context.Context, snaps []models.CostSnapshot) error
+	SaveCostHistory(ctx context.Context, snaps []models.CostSnapshot) error
 	UpsertDeployEvent(ctx context.Context, e models.DeployEvent) error
 	RecordDelivery(ctx context.Context, source string, at time.Time) error
 	LastDelivery(ctx context.Context, source string) (time.Time, bool, error)
@@ -407,9 +408,22 @@ func (m *Manager) collectCost(ctx context.Context, src collect.CostSource) error
 	defer m.collectMu.Unlock()
 
 	to := time.Now().UTC().Truncate(24 * time.Hour)
-	snaps, err := src.Collect(ctx, to.Add(-24*time.Hour), to)
+	from := to.Add(-24 * time.Hour)
+	var snaps, history []models.CostSnapshot
+	var err error
+	if hs, ok := src.(collect.HistorySource); ok {
+		snaps, history, err = hs.CollectWithHistory(ctx, from, to)
+	} else {
+		snaps, err = src.Collect(ctx, from, to)
+	}
 	if err == nil {
 		err = m.store.SaveCostSnapshots(ctx, snaps)
+	}
+	if err == nil && len(history) > 0 {
+		// Only the charts use this: losing it must not fail a good collection.
+		if herr := m.store.SaveCostHistory(ctx, history); herr != nil {
+			slog.Warn("saving earlier spend", "err", herr)
+		}
 	}
 	m.stMu.Lock()
 	defer m.stMu.Unlock()

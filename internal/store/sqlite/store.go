@@ -156,6 +156,70 @@ func (s *Store) SaveCostSnapshots(ctx context.Context, snaps []models.CostSnapsh
 	return tx.Commit()
 }
 
+// SaveCostHistory stores spend from before costblame was watching, so a new
+// connection has a trend to show at once. It is background, never evidence: rows
+// are written as ordinary spend, and a row that was already judged a spike keeps
+// its verdict and figures. Other existing rows get the refreshed amounts, since a
+// billing API keeps settling recent days for a while.
+func (s *Store) SaveCostHistory(ctx context.Context, snaps []models.CostSnapshot) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op (sql.ErrTxDone) after a successful Commit
+
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO cost_snapshots
+			(id, collected_at, period_start, period_end, source, service, region,
+			 tags, amount_usd, prev_amount_usd, delta_usd, delta_pct,
+			 is_anomaly, anomaly_score, granularity)
+		VALUES (?,?,?,?,?,?,?,'{}',?,?,?,?,0,0,?)
+		ON CONFLICT(id) DO UPDATE SET
+			amount_usd      = excluded.amount_usd,
+			prev_amount_usd = excluded.prev_amount_usd,
+			delta_usd       = excluded.delta_usd,
+			delta_pct       = excluded.delta_pct
+		WHERE cost_snapshots.is_anomaly = 0`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, snap := range snaps {
+		if _, err := stmt.ExecContext(ctx,
+			snap.ID.String(), snap.CollectedAt, snap.PeriodStart, snap.PeriodEnd,
+			snap.Source, snap.Service, snap.Region,
+			snap.AmountUSD, snap.PrevAmountUSD, snap.DeltaUSD, snap.DeltaPct, string(snap.Granularity),
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// SpendSince returns every service's spend per billing period starting at or
+// after from, oldest first.
+func (s *Store) SpendSince(ctx context.Context, from time.Time) ([]models.ServiceDay, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT period_start, service, amount_usd, is_anomaly
+		FROM cost_snapshots WHERE period_start >= ?
+		ORDER BY period_start, service`, from.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []models.ServiceDay
+	for rows.Next() {
+		var d models.ServiceDay
+		var spike int
+		if err := rows.Scan(&d.Day, &d.Service, &d.USD, &spike); err != nil {
+			return nil, err
+		}
+		d.Day, d.Spike = d.Day.UTC(), spike == 1
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) UnblamedAnomalies(ctx context.Context) ([]models.CostSnapshot, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT cs.id, cs.collected_at, cs.period_start, cs.period_end,
@@ -215,7 +279,8 @@ const anomalyStateQuery = `
 		       COALESCE(SUM(be.status = 'resolved'), 0)  AS resolved,
 		       COALESCE(SUM(be.status = 'confirmed'), 0) AS confirmed,
 		       COALESCE(SUM(be.status = 'dismissed'), 0) AS dismissed,
-		       COALESCE(MAX(be.confidence_score), 0)     AS top_score
+		       COALESCE(MAX(CASE WHEN be.status <> 'dismissed' THEN be.confidence_score END),
+		                MAX(be.confidence_score), 0) AS top_score
 		FROM cost_snapshots cs
 		LEFT JOIN blame_edges be ON be.cost_snapshot_id = cs.id
 		WHERE cs.is_anomaly = 1
@@ -438,6 +503,28 @@ func (s *Store) DeploysBetween(ctx context.Context, from, to time.Time) ([]model
 	}
 	defer rows.Close()
 	return scanDeployEvents(rows)
+}
+
+// RecentDeploys returns the newest deploy events, up to limit.
+func (s *Store) RecentDeploys(ctx context.Context, limit int) ([]models.DeployEvent, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, occurred_at, source, repository, branch, commit_sha,
+		       pr_number, pr_title, pr_author, pr_team, pr_labels,
+		       changed_files, inferred_services, environment, status, raw_payload
+		FROM deploy_events
+		ORDER BY occurred_at DESC, id LIMIT ?`, clampLimit(limit))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanDeployEvents(rows)
+}
+
+// DeployCount returns how many deploys have been received.
+func (s *Store) DeployCount(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM deploy_events`).Scan(&n)
+	return n, err
 }
 
 // --- BlameEdge ---

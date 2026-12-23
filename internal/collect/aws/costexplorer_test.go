@@ -224,3 +224,34 @@ func TestCollect_DetectsSpikeOnFlatBaselineAndSkipsNewServices(t *testing.T) {
 		t.Errorf("snapshots = %d, want 4 (one per service)", len(snaps))
 	}
 }
+
+// The baseline is fetched anyway, so it is handed back for the spend chart: a new
+// install shows a month of real spend after its first check, at no extra AWS cost.
+func TestCollectWithHistory_ReturnsTheBaselineWithoutExtraRequests(t *testing.T) {
+	spend := func(string, time.Time) (float64, bool) { return 100, true }
+	plain, withHistory := &fakeCE{services: []string{"AWS Lambda"}, spend: spend}, &fakeCE{services: []string{"AWS Lambda"}, spend: spend}
+	day := time.Date(2026, 7, 8, 0, 0, 0, 0, time.UTC)
+
+	if _, err := historySource(plain).Collect(context.Background(), day, day.AddDate(0, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	_, history, err := historySource(withHistory).CollectWithHistory(context.Background(), day, day.AddDate(0, 0, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.calls.Load() != withHistory.calls.Load() {
+		t.Errorf("history cost extra requests: %d, want %d", withHistory.calls.Load(), plain.calls.Load())
+	}
+	if len(history) < 7 {
+		t.Fatalf("history has %d days", len(history))
+	}
+	for _, h := range history {
+		if h.IsAnomaly || !h.PeriodStart.Before(day) || h.AmountUSD != 100 {
+			t.Errorf("unexpected history row: %+v", h)
+		}
+	}
+}
+
+func historySource(f *fakeCE) *CESource {
+	return &CESource{client: f, region: "us-east-1", granularity: cetypes.GranularityDaily, lookbackDays: 30, detector: testDetector()}
+}

@@ -107,6 +107,15 @@ type CostSnapshot struct {
 	Granularity   Granularity       `db:"granularity"    json:"granularity"`
 }
 
+// ServiceDay is one service's spend in one billing period, the unit the spend
+// charts are drawn from.
+type ServiceDay struct {
+	Day     time.Time
+	Service string
+	USD     float64
+	Spike   bool // the period was flagged as an anomaly
+}
+
 // DeployEvent is a deployment that occurred, ingested from a CI/CD system.
 // ChangedFiles and InferredServices are populated asynchronously after the initial
 // webhook ack — the correlation engine re-reads enriched records before scoring.
@@ -276,7 +285,7 @@ type AnomalySummary struct {
 	CostSnapshot
 	State    AnomalyState `json:"state"`
 	Edges    EdgeCounts   `json:"edge_counts"`
-	TopScore float64      `json:"top_score"` // best candidate's confidence, 0 when there is none
+	TopScore float64      `json:"top_score"` // best candidate not ruled out (or best overall if all were), 0 when there is none
 }
 
 // BlameEdgeFilter selects blame edges. Empty Statuses means all statuses.
