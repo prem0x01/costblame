@@ -229,6 +229,7 @@ type anomalyDetailData struct {
 	History  []models.CostSnapshot
 	Baseline float64 // median spend before the spike; 0 when unknown
 	NoPRData bool    // no suspect carries PR details: suggest a GitHub token
+	HasLinks bool    // a suspect links to its pull request or commit
 }
 
 // AnomalyDetail handles GET /anomalies/{id}: the anomaly, how it stands, and
@@ -275,12 +276,13 @@ func (h *Handler) AnomalyDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	suspects := make([]suspectView, len(edges))
-	noPR := len(edges) > 0
+	noPR, links := len(edges) > 0, false
 	for i, e := range edges {
 		if e.CostSnapshot == nil {
 			e.CostSnapshot = snap
 		}
 		suspects[i] = suspectView{Edge: e, Rank: i}
+		links = links || e.DeployEvent.ChangeURL() != ""
 		if e.DeployEvent != nil && (e.DeployEvent.PRNumber > 0 || e.DeployEvent.PRAuthor != "") {
 			noPR = false
 		}
@@ -290,7 +292,7 @@ func (h *Handler) AnomalyDetail(w http.ResponseWriter, r *http.Request) {
 
 	h.templates.renderPage(w, "anomaly_detail.html", anomalyDetailData{
 		pageBase: h.base(r, "anomalies"), Anomaly: snap, State: models.StateOf(counts), Counts: counts, Edges: edges,
-		Suspects: suspects, History: history, Baseline: base, NoPRData: noPR,
+		Suspects: suspects, History: history, Baseline: base, NoPRData: noPR, HasLinks: links,
 	})
 }
 

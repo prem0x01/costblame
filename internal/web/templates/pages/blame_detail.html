@@ -5,6 +5,7 @@
   <div>
     <h1 class="display small">{{deployTitle $d}}</h1>
     <p class="page-subtitle">Suspected of causing the {{if $a}}<a class="plain" href="{{link "/anomalies"}}/{{$e.CostSnapshotID}}">{{$a.Service}} spike</a> on {{day $a.PeriodStart $a.Granularity}}{{else}}spike{{end}}.</p>
+    {{template "change_link" $d}}
   </div>
   {{template "status_badge.html" $e}}
 </div>

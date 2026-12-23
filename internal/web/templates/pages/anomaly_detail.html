@@ -37,7 +37,7 @@
       </ul>
     </div>
   {{else}}
-    <p class="keys-hint"><kbd>J</kbd><kbd>K</kbd><span>move between suspects</span><kbd>C</kbd><span>confirm</span><kbd>X</kbd><span>rule out</span></p>
+    <p class="keys-hint"><kbd>J</kbd><kbd>K</kbd><span>move between suspects</span><kbd>C</kbd><span>confirm</span><kbd>X</kbd><span>rule out</span>{{if .HasLinks}}<kbd>O</kbd><span>open the PR or commit</span>{{end}}</p>
     <div class="suspects">
       {{range .Suspects}}{{template "suspect_card.html" .}}{{end}}
     </div>

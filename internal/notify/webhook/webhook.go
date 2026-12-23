@@ -37,6 +37,7 @@ type payload struct {
 	AmountUSD  float64 `json:"amount_usd"`
 	PRNumber   int     `json:"pr_number"`
 	PRAuthor   string  `json:"pr_author"`
+	ChangeURL  string  `json:"change_url"` // the pull request or commit; "" when unknown
 	Score      float64 `json:"confidence_score"`
 	Narrative  string  `json:"narrative"`
 	DetectedAt string  `json:"detected_at"`
@@ -76,6 +77,7 @@ func (n *Notifier) notify(ctx context.Context, edge models.BlameEdge) error {
 	if edge.DeployEvent != nil {
 		p.PRNumber = edge.DeployEvent.PRNumber
 		p.PRAuthor = edge.DeployEvent.PRAuthor
+		p.ChangeURL = edge.DeployEvent.ChangeURL()
 	}
 
 	body, err := json.Marshal(p)

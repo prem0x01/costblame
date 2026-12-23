@@ -7,6 +7,7 @@
     <div class="suspect-meta">
       {{if $d}}{{if $d.PRAuthor}}@{{$d.PRAuthor}} shipped {{end}}<code>{{deployRef $d}}</code> in {{$d.Repository}}, <span title="{{when $d.OccurredAt}}">{{if $e.CostSnapshot}}{{lead $d.OccurredAt $e.CostSnapshot.PeriodStart}} the spike{{else}}{{ago $d.OccurredAt}}{{end}}</span>{{end}}
     </div>
+    {{template "change_link" $d}}
   </div>
   <div class="suspect-side">
     {{if or (eq $e.Status "pending") (eq $e.Status "resolved")}}

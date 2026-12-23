@@ -4,6 +4,7 @@ package slack
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	slackapi "github.com/slack-go/slack"
 
@@ -54,14 +55,13 @@ func (n *Notifier) Send(ctx context.Context, graph models.BlameGraph) error {
 	}
 
 	body := slackapi.NewSectionBlock(
-		slackapi.NewTextBlockObject("mrkdwn", narrative, false, false),
+		slackapi.NewTextBlockObject("mrkdwn", escape(narrative), false, false),
 		nil, nil,
 	)
 
 	var deployInfo string
 	if deploy != nil {
-		deployInfo = fmt.Sprintf("*PR #%d* — %s\n*Author:* @%s | *Confidence:* %.0f%%",
-			deploy.PRNumber, deploy.PRTitle, deploy.PRAuthor, top.ConfidenceScore*100)
+		deployInfo = deployText(deploy, top.ConfidenceScore)
 	}
 
 	fields := slackapi.NewSectionBlock(nil, []*slackapi.TextBlockObject{
@@ -90,6 +90,32 @@ func (n *Notifier) Send(ctx context.Context, graph models.BlameGraph) error {
 	}
 
 	return nil
+}
+
+// deployText names the suspected change and links to it when its page is known.
+func deployText(d *models.DeployEvent, score float64) string {
+	ref := fmt.Sprintf("PR #%d", d.PRNumber)
+	if d.PRNumber <= 0 {
+		ref = "Commit " + escape(d.CommitSHA[:min(7, len(d.CommitSHA))])
+	}
+	if u := d.ChangeURL(); u != "" {
+		ref = "<" + escape(u) + "|" + ref + ">"
+	}
+	out := "*" + ref + "*"
+	if d.PRTitle != "" {
+		out += " — " + escape(d.PRTitle)
+	}
+	out += "\n"
+	if d.PRAuthor != "" {
+		out += "*Author:* @" + escape(d.PRAuthor) + " | "
+	}
+	return out + fmt.Sprintf("*Confidence:* %.0f%%", score*100)
+}
+
+// escape keeps text from a pull request from being read as Slack markup, so a
+// title cannot add a link of its own or notify the whole channel.
+func escape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
 // Test checks the token and posts a short message to the channel, so a person

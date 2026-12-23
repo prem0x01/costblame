@@ -174,6 +174,9 @@
     } else if (i >= 0 && !ev.repeat && (k === "c" || k === "x")) {
       var btn = cards[i].querySelector(k === "c" ? '[hx-post$="/confirm"]' : '[hx-post$="/dismiss"]');
       if (btn) btn.click();
+    } else if (i >= 0 && !ev.repeat && k === "o") {
+      var change = cards[i].querySelector(".change-link");
+      if (change) change.click();
     }
   });
   // The whole row opens what its first link opens.

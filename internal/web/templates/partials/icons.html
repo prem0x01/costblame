@@ -10,4 +10,7 @@
 {{- else if eq . "search"}}<circle cx="7.8" cy="7.8" r="4.8"/><path d="M11.5 11.5l4 4"/>
 {{- else if eq . "theme"}}<circle cx="9" cy="9" r="6.5"/><path d="M9 2.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/>
 {{- else if eq . "demo"}}<path d="M5.5 3.2v11.6L15 9z"/>
+{{- else if eq . "out"}}<path d="M6 12l7-7M7 4.5h6.5V11"/>
 {{- else if eq . "back"}}<path d="M15.5 9h-13M7 4.5L2.5 9 7 13.5"/>{{end}}</svg>{{end}}
+{{/* Opens the pull request or commit behind a deploy, on GitHub or GitLab. */}}
+{{define "change_link"}}{{with .}}{{$url := .ChangeURL}}{{if $url}}<a class="change-link" href="{{$url}}" target="_blank" rel="noopener noreferrer">Open {{.ChangeLabel}}{{template "icon" "out"}}</a>{{end}}{{end}}{{end}}

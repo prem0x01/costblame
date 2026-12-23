@@ -26,13 +26,14 @@
 {{end}}{{end}}
 <div class="table-wrap">
 <table class="rows-stack">
-  <thead><tr><th>Deploy</th><th>Services it touches</th><th>When</th></tr></thead>
+  <thead><tr><th>Deploy</th><th>Services it touches</th><th>When</th>{{if $.HasLinks}}<th aria-label="Change"></th>{{end}}</tr></thead>
   <tbody>
   {{range .Deploys}}
   <tr>
     <td class="full"><span class="cell-title wide" title="{{deployTitle .}}">{{deployTitle .}}</span><span class="cell-sub wide">{{if .PRAuthor}}@{{.PRAuthor}}, {{end}}{{deployRef .}} in {{.Repository}}{{if .Branch}}, {{.Branch}} branch{{end}}</span></td>
     <td>{{range .InferredServices}}<span class="chip">{{.}}</span>{{else}}<span class="muted">none found</span>{{end}}</td>
     <td class="muted nowrap" title="{{when .OccurredAt}}">{{ago .OccurredAt}}</td>
+    {{if $.HasLinks}}<td class="link-cell nowrap">{{template "change_link" .}}</td>{{end}}
   </tr>
   {{end}}
   </tbody>

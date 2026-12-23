@@ -15,6 +15,7 @@ type deploysData struct {
 	// NoServices is set when none of the listed deploys is tied to a cloud
 	// service, which means none of them can become a strong suspect.
 	NoServices bool
+	HasLinks   bool // at least one deploy links to its pull request or commit
 }
 
 // Deploys handles GET /deploys: what costblame has actually been told about, so
@@ -30,13 +31,14 @@ func (h *Handler) Deploys(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "counting deploys", http.StatusInternalServerError)
 		return
 	}
-	none := len(list) > 0
+	none, links := len(list) > 0, false
 	for _, d := range list {
+		links = links || d.ChangeURL() != ""
 		if len(d.InferredServices) > 0 {
 			none = false
 		}
 	}
-	h.templates.renderPage(w, "deploys.html", deploysData{pageBase: h.base(r, "deploys"), Deploys: list, Total: total, NoServices: none})
+	h.templates.renderPage(w, "deploys.html", deploysData{pageBase: h.base(r, "deploys"), Deploys: list, Total: total, NoServices: none, HasLinks: links})
 }
 
 // Guide handles GET /guide: how costblame works and what to do with a spike.

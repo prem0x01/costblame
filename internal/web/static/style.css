@@ -495,6 +495,11 @@ td.spark-cell { width: 142px; padding-block: 10px; }
 .suspect-title a { text-decoration: none; transition: color .15s; }
 .suspect-title a:hover { color: var(--action); }
 .suspect-meta { color: var(--muted); margin-top: 3px; }
+.change-link { display: inline-flex; align-items: center; gap: 3px; color: var(--action); text-decoration: none; font-weight: 560; }
+.change-link .icon { width: 15px; height: 15px; transition: transform .25s var(--out); }
+.change-link:hover { color: var(--action-hover); text-decoration: underline; text-underline-offset: 3px; }
+.change-link:hover .icon { transform: translate(2px, -2px); }
+:is(.suspect-main, .page-head) > .change-link, .page-head .change-link { margin-top: 8px; }
 .suspect-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .suspect-score { grid-row: 1 / 3; }
 .evidence { grid-column: 2 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 20px; margin: 14px 0 0; font-size: 13.5px; }
@@ -727,6 +732,8 @@ section.card { overflow-x: auto; }
   .rows-stack :is(.cell-title, .cell-sub) { max-width: 100%; }
   .rows-stack td.hide-s { display: none; }
   .rows-stack td:last-child { justify-self: end; }
+  .rows-stack td.link-cell { grid-column: 1 / -1; justify-self: start; }
+  .rows-stack td.link-cell:empty { display: none; }
   .rows-stack td.actions-cell { grid-column: 1 / -1; justify-self: start; width: auto; }
   .rows-stack .actions { margin-top: 6px; }
 }
