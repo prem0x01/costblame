@@ -43,6 +43,7 @@ One self-hosted Go binary. It watches your cloud spend, listens to your CI/CD pi
 - [Anatomy of a Blame](#anatomy-of-a-blame)
 - [Use Cases](#use-cases)
 - [Quickstart](#quickstart)
+- [Web UI](#web-ui)
 - [CLI Reference](#cli-reference)
 - [Configuration](#configuration)
 - [REST API](#rest-api)
@@ -424,18 +425,20 @@ costblame report    # print the blame table to stdout
 
 You do not need to write a config file to get started. Start costblame and open it in a browser:
 
-1. **Create the first administrator.** The page asks for a one-time setup token, which `costblame serve` prints in its log (see [Authentication](#authentication)).
-2. **Connect your cloud bill.** Choose *Use this server's AWS access* (an IAM role or `AWS_*` variables on the machine) or enter an access key. **Save & test connection** makes one Cost Explorer request and tells you in plain words what is wrong if it fails.
-3. **Connect where you deploy.** Pick GitHub Actions, GitLab CI or ArgoCD. costblame creates the webhook secret and shows the exact URL and values to paste into that system. The card turns green by itself when the first event arrives, and only then does the step count as done: a source is *connected* once a delivery that passed its signature or token check has been received.
+1. **Create the first administrator.** Open the link that `costblame serve` prints in its log. It carries a one-time setup token and fills it in for you (see [Authentication](#authentication)).
+2. **Connect your cloud bill.** The page walks through creating a read-only AWS key, with commands to copy, or through using the server's own AWS access (an IAM role or `AWS_*` variables). **Save & test connection** reads the bill and shows what it found, or says in plain words what is wrong. The last 30 days appear on Home straight away. Each check makes at least three Cost Explorer requests, which AWS bills at about $0.01 each; raise `cost.poll_interval` (default `15m`) to check less often.
+3. **Connect where you deploy.** Pick GitHub Actions, GitLab CI or ArgoCD and follow the steps on its page: costblame creates the webhook secret and shows the exact values to paste. The page turns green by itself when the first event arrives, and only then does the step count as done: a source is *connected* once a delivery that passed its signature or token check has been received.
 4. **Optional:** Slack alerts (with a test message) and an AI provider (with a sample explanation).
 
-The dashboard shows *Finish setup — 1 of 2 done* until steps 2 and 3 are complete. Everything takes effect immediately; there is no restart.
+Until steps 2 and 3 are complete, Home shows them as a checklist with the next one highlighted. Everything takes effect immediately; there is no restart.
+
+**Just looking?** Choose **See a demo** in the sidebar. It opens a sample workspace (a made-up company with a month of spend, a few spikes and the deploys behind them) where you can confirm and dismiss freely. The demo lives in memory, apart from your database: nothing in it reaches your real pages, the API, the audit log or an alert.
 
 **Where the settings live.** Values you enter are stored in the database. Secrets (tokens, API keys, webhook secrets) are encrypted with AES-256-GCM, bound to the field they belong to. They are never shown again, except webhook secrets, which an administrator can see because they must be pasted into another system. The key comes from `COSTBLAME_SECRET_KEY` (32 random bytes, base64) if set; otherwise costblame creates `costblame.key` (mode `0600`) next to the database. Be clear about what this buys you: with the default key file, the key sits beside the data (in Docker, on the same volume), so it protects a copy of the database file taken on its own, not a compromised host. Set `COSTBLAME_SECRET_KEY` from a secret store to separate them. If the key is lost, the setup page asks you to enter those secrets again; nothing crashes.
 
 **Config files still win.** Anything set in `costblame.yaml` or the environment (including the conventional `GITHUB_TOKEN`, `SLACK_BOT_TOKEN`, `ANTHROPIC_API_KEY`, …) keeps working exactly as before. A section with any such value is shown as *set by your config file or environment* and is read-only in the UI, so a setting never has two sources. Only the connection settings are in the UI; tuning (`correlation.*`, `service_map`, `tag_keys`) stays in the config file.
 
-**Existing installs.** costblame has always started an AWS poller with the default AWS credentials, and still does, so a server with an IAM role keeps collecting and step 1 shows as connected after the first successful collection. The dashboard no longer redirects to the setup page; it shows the banner instead.
+**Existing installs.** costblame has always started an AWS poller with the default AWS credentials, and still does, so a server with an IAM role keeps collecting and step 1 shows as connected after the first successful collection. Home shows the remaining steps next to the data you already have.
 
 ### Upgrading
 
@@ -449,12 +452,14 @@ The server also serves a browser UI on the same port, behind a sign-in (see [Aut
 
 | Page | What it shows |
 |---|---|
-| **Setup** (`/setup`) | The guided journey: cloud bill, deploys, optional alerts and AI. Administrators change settings; members see the status read-only. |
-| **Dashboard** (`/`) | Exact counts of anomalies needing review, alerted edges awaiting review, unblamed anomalies and confirmed blames, each linking to the matching list, plus the latest activity. |
-| **Anomalies** (`/anomalies`) | Every flagged cost spike with its state, candidate count and best score; filter tabs (`?state=`) with counts. |
-| **Anomaly** (`/anomalies/{id}`) | One spike: its cost history and **every candidate deploy ranked by confidence, with Confirm and Dismiss on each**, including low-confidence pending ones. |
-| **Blame edges** (`/blame`) | Edges newest first; tabs (`?status=`) for Active (default, includes pending), Pending, Resolved, Confirmed, Dismissed and All. |
-| **Blame edge** (`/blame/{id}`) | One candidate: the narrative, the deploy, and each score factor with its weight. |
+| **Home** (`/`) | The setup steps that are left, then the open spikes with their top suspect, what they add to the bill, and the last 30 days of spend by day and by service. |
+| **Spikes** (`/anomalies`) | Every flagged cost spike with its status, suspects and best score; filter tabs (`?state=`) with counts. |
+| **Spike** (`/anomalies/{id}`) | What happened, what probably caused it, and your decision: **every suspect deploy ranked by confidence, with Confirm and Dismiss on each**, including low-confidence ones. |
+| **Suspects** (`/blame`, `/blame/{id}`) | Every suspect across spikes, and one suspect in full: the explanation, the deploy, and each score factor with its weight. |
+| **Deploys** (`/deploys`) | The deploys costblame has been told about, and which cloud services each one touches. |
+| **Setup** (`/setup`) | The guided setup, and afterwards the state of every connection. Administrators change settings; members see the status read-only. |
+| **Guide** (`/guide`) | How costblame works, what to do with a spike, how scores add up, and what to check when something looks wrong. |
+| **Demo** (`/demo`) | The same pages over sample data, labelled as such. |
 
 Lists show the newest 50 rows and say how many match, so a truncated list is never mistaken for the whole story. The UI has no paging yet (tracked in #22); the API pages with `?limit=` and `?offset=`. After you Confirm or Dismiss a row, only that row updates: the state badge and counts elsewhere on the page refresh on reload.
 
@@ -598,7 +603,7 @@ Unknown `status` or `state` values return `400` with the accepted values, and em
 
 People sign in with a **username and password**; scripts use an **API token**.
 
-**First run.** While no user exists, every page redirects to `/setup-admin`. The page asks for a one-time setup token, which `costblame serve` prints in its log, and creates the first administrator, who is signed in straight away. Once an administrator exists `/setup-admin` returns `404`. Set `auth.bootstrap_token` if you want to choose the token (for example to provision it from a secret store).
+**First run.** While no user exists, every page redirects to `/setup-admin`. The page asks for a one-time setup token, which `costblame serve` prints in its log (as part of a link that fills it in), and creates the first administrator, who is signed in straight away. Once an administrator exists `/setup-admin` returns `404`. Set `auth.bootstrap_token` if you want to choose the token (for example to provision it from a secret store).
 
 **Roles.** An *administrator* can do everything, plus manage users (`/admin/users`: create, change role, disable or enable, reset a password) and read the audit log (`/admin/audit`). A *member* can use the product and review blame (confirm or dismiss), and manage their own account at `/account` (change password, see and sign out their sessions). The last active administrator cannot be demoted or disabled.
 
