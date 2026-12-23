@@ -9,20 +9,14 @@
     <p class="page-subtitle">{{if .Guide.CanEdit}}Connect two things, and costblame watches on its own from then on.{{else}}An administrator needs to finish setting up costblame. Here is where it stands.{{end}}</p>
   </div>
   {{template "setup_guide" .Guide}}
-  {{if .HasDemo}}
-  <a class="demo-card" href="/demo">
-    <span><strong>Want to see it working first?</strong>
-    <span class="muted">Open the demo: a made-up company with a month of spend, a few spikes and the deploys behind them.</span></span>
-    <span class="btn">Open the demo &rarr;</span>
-  </a>
-  {{end}}
+  {{if .HasDemo}}<p>Want to see it working first? <a class="plain" href="/demo">Open the demo workspace</a>, a made-up company with a month of spend and a few spikes.</p>{{end}}
 {{else}}
 
   <div class="page-head">
     <div>
       {{if .OpenCount}}
-      <h1>{{.OpenCount}} open spike{{if ne .OpenCount 1}}s{{end}}</h1>
-      <p class="page-subtitle">{{if eq .OpenCount 1}}It adds{{else}}Together they add{{end}} <strong class="up">about {{moneyShort .ExtraPerDay}} a day</strong> to your bill, or {{moneyShort .ExtraMonth}} a month if nothing changes.</p>
+      <h1>{{.OpenCount}} open spike{{if ne .OpenCount 1}}s{{end}}, adding about {{moneyShort .ExtraPerDay}} a day</h1>
+      <p class="page-subtitle">That is {{moneyShort .ExtraMonth}} over 30 days if nothing changes.</p>
       {{else if .Status.HasCostSource}}
       <h1>No open spikes</h1>
       <p class="page-subtitle">{{if .Total}}Every spike so far has been dealt with.{{else}}Every service is costing about what it normally does.{{end}}</p>
@@ -30,43 +24,50 @@
       <h1>Home</h1>
       {{end}}
     </div>
-    {{if not .Demo}}{{if not .Checked.IsZero}}<span class="live"><span class="live-dot"></span>Bill checked {{ago .Checked}}</span>{{end}}{{end}}
+    {{if not .Demo}}{{if not .Checked.IsZero}}<span class="checked">Bill checked {{ago .Checked}}</span>{{end}}{{end}}
   </div>
 
   {{if .CostError}}
   <div class="notice bad" role="alert">
     <div><strong>costblame can't read your cloud bill right now.</strong> {{.CostError}} New spikes won't show up until this works.</div>
-    <a class="btn btn-solid" href="/setup/cost">Fix the connection</a>
+    <a class="btn" href="/setup/cost">Fix the connection</a>
   </div>
   {{end}}
 
   {{with .Guide}}{{template "setup_guide" .}}{{end}}
 
-  {{if .Open}}
-  <section class="section first">
-    <div class="spikes">
-      {{range .Open}}{{template "spike_card" .}}{{end}}
-    </div>
-    {{if gt .OpenCount (len .Open)}}<p class="more-link"><a class="link-quiet" href="{{link "/anomalies"}}">See all {{.OpenCount}} open spikes &rarr;</a></p>{{end}}
-  </section>
-  {{end}}
-
-  {{if .Total}}
-  <nav class="tally" aria-label="Spikes by status">
-    <a href="{{link "/anomalies"}}?state=candidates"><b data-countup="{{.Candidates}}">{{.Candidates}}</b> need your review</a>
-    <a href="{{link "/blame"}}?status=resolved"><b data-countup="{{.Resolved}}">{{.Resolved}}</b> strong matches alerted</a>
-    <a href="{{link "/anomalies"}}?state=unblamed"><b data-countup="{{.Unblamed}}">{{.Unblamed}}</b> with no suspect</a>
-    <a href="{{link "/blame"}}?status=confirmed"><b data-countup="{{.Confirmed}}">{{.Confirmed}}</b> causes confirmed</a>
-  </nav>
-  {{end}}
-
-  {{if .Spend}}{{template "spend_panel" .Spend}}
+  {{if .Spend}}{{template "spend_chart" .Spend}}
   {{else if and (not .Total) (not .Guide)}}
   <div class="empty-state">
     <p>Waiting for your first spend data</p>
     <p class="muted">The connection works, but AWS hasn't returned any spend yet. A new account or a newly enabled Cost Explorer can take up to 24 hours.</p>
   </div>
   {{end}}
+
+  {{if .Total}}
+  <section class="section">
+    <div class="section-head">
+      <h2>Open spikes</h2>
+      <nav class="legend" aria-label="Spikes by status">
+        <a class="link-quiet" href="{{link "/anomalies"}}?state=candidates">{{.Candidates}} need review</a>
+        <a class="link-quiet" href="{{link "/blame"}}?status=resolved">{{.Resolved}} alerted</a>
+        <a class="link-quiet" href="{{link "/anomalies"}}?state=unblamed">{{.Unblamed}} with no suspect</a>
+        <a class="link-quiet" href="{{link "/blame"}}?status=confirmed">{{.Confirmed}} confirmed</a>
+      </nav>
+    </div>
+    {{if .Open}}
+    <div class="table-wrap">
+    <table class="rows-stack">
+      <thead><tr><th>Service</th><th>Last 10 days</th><th class="right">Extra spend</th><th>Likely cause</th><th>Match</th><th>Status</th></tr></thead>
+      <tbody>{{range .Open}}{{template "spike_row" .}}{{end}}</tbody>
+    </table>
+    </div>
+    {{if gt .OpenCount (len .Open)}}<p style="margin-top:12px"><a class="plain" href="{{link "/anomalies"}}">See all {{.OpenCount}} open spikes</a></p>{{end}}
+    {{else}}<p class="muted">Nothing open.</p>{{end}}
+  </section>
+  {{end}}
+
+  {{if .Spend}}{{template "spend_services" .Spend}}{{end}}
 {{end}}
 </div>
 {{end}}
@@ -84,7 +85,7 @@
     {{if .URL}}
       {{if eq .State "done"}}<a class="btn" href="{{.URL}}">{{if $edit}}Change{{else}}View{{end}}</a>
       {{else if not $edit}}<a class="btn" href="{{.URL}}">See status</a>
-      {{else if eq .State "current"}}<a class="btn btn-solid" href="{{.URL}}">{{.Action}} &rarr;</a>
+      {{else if eq .State "current"}}<a class="btn btn-solid" href="{{.URL}}">{{.Action}}</a>
       {{else}}<span class="muted guide-wait">After step 1</span>{{end}}
     {{else}}<span class="muted guide-wait">Automatic</span>{{end}}
   </li>
@@ -93,61 +94,50 @@
 <p class="muted guide-count">{{.Done}} of {{.Total}} done</p>
 {{end}}
 
-{{define "spend_panel"}}
-<section class="section">
+{{define "spend_chart"}}
+<section>
+  <dl class="figures">
+    <div><dt>Last {{len .Days}} day{{if ne (len .Days) 1}}s{{end}}</dt><dd>{{money .Total}}</dd></div>
+    <div><dt>Average day</dt><dd>{{money .PerDay}}</dd></div>
+    <div><dt>{{day .Latest.Day "DAILY"}}</dt><dd>{{money .Latest.USD}}</dd></div>
+  </dl>
   <div class="section-head">
-    <h2>Your spend, last {{len .Days}} day{{if ne (len .Days) 1}}s{{end}}</h2>
+    <h2>Daily spend</h2>
     {{if .AnySpike}}<div class="legend"><span><i class="l-bar"></i>Normal day</span><span><i class="l-bar spike"></i>Day with a spike</span></div>{{end}}
   </div>
-  <div class="card spend">
-    <div class="spend-main">
-      <div class="spend-figures">
-        <div><span class="label">Total</span><b>{{money .Total}}</b></div>
-        <div><span class="label">Average day</span><b>{{money .PerDay}}</b></div>
-        <div><span class="label">{{day .Latest.Day "DAILY"}}</span><b>{{money .Latest.USD}}</b></div>
-      </div>
-      <div class="chart-scroll">{{spendChart .}}</div>
-      <details class="more" id="spend-days{{link "-table"}}" hx-preserve><summary>Show these days as a table</summary>
-        <table class="compact"><thead><tr><th>Day</th><th class="right">Spend</th><th>Spikes</th></tr></thead><tbody>
-        {{range .Days}}<tr><td>{{day .Day "DAILY"}}</td><td class="right num">{{money .USD}}</td><td>{{join .Spikes ", "}}</td></tr>{{end}}
-        </tbody></table>
-      </details>
-    </div>
-    <div class="spend-services">
-      <h3>Where it goes</h3>
-      <ul>
-        {{range .Services}}<li><span class="svc-name" title="{{.Name}}">{{.Name}}</span><span class="svc-usd">{{money .USD}}</span><span class="svc-track"><span style="width:{{scoreWidth .Share}}"></span></span></li>{{end}}
-        {{if .OtherN}}<li><span class="svc-name">{{.OtherN}} smaller service{{if ne .OtherN 1}}s{{end}}</span><span class="svc-usd">{{money .Other.USD}}</span><span class="svc-track"><span style="width:{{scoreWidth .Other.Share}}"></span></span></li>{{end}}
-      </ul>
-    </div>
-  </div>
+  <div class="chart-scroll">{{spendChart .}}</div>
+  <details class="more" id="spend-days{{link "-table"}}" hx-preserve><summary>Show as a table</summary>
+    <table class="compact"><thead><tr><th>Day</th><th class="right">Spend</th><th>Spikes</th></tr></thead><tbody>
+    {{range .Days}}<tr><td>{{day .Day "DAILY"}}</td><td class="right num">{{money .USD}}</td><td>{{join .Spikes ", "}}</td></tr>{{end}}
+    </tbody></table>
+  </details>
 </section>
 {{end}}
 
-{{define "spike_card"}}
+{{define "spend_services"}}
+<section class="section">
+  <h2>Spend by service, last {{len .Days}} day{{if ne (len .Days) 1}}s{{end}}</h2>
+  <table class="services">
+    <tbody>
+    {{range .Services}}<tr><td class="svc-name">{{.Name}}</td><td class="svc-bar"><span class="svc-track"><span style="width:{{scoreWidth .Share}}"></span></span></td><td class="right num">{{money .USD}}</td></tr>{{end}}
+    {{if .OtherN}}<tr><td class="svc-name">{{.OtherN}} smaller service{{if ne .OtherN 1}}s{{end}}</td><td class="svc-bar"><span class="svc-track"><span style="width:{{scoreWidth .Other.Share}}"></span></span></td><td class="right num">{{money .Other.USD}}</td></tr>{{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}
+
+{{define "spike_row"}}
 {{$s := .Spike}}
-<article class="card spike">
-  <a class="spike-top" href="{{link "/anomalies"}}/{{$s.ID}}">
-    <div class="spike-service"><span class="sev sev-{{severity $s.CostSnapshot}}"></span><span>{{$s.Service}}</span></div>
-    <div class="spike-badge">{{template "state_badge.html" $s.State}}</div>
-    <div class="spike-figures">
-      <span class="spike-extra">{{signedMoney $s.DeltaUSD}}<small>{{per $s.Granularity}}</small></span>
-      <span class="spike-meta">{{money $s.PrevAmountUSD}} &rarr; {{money $s.AmountUSD}} on {{day $s.PeriodStart $s.Granularity}}</span>
-    </div>
-    <div class="spike-spark">{{sparkline .History}}</div>
-  </a>
+<tr>
+  <td><a class="cell-title" href="{{link "/anomalies"}}/{{$s.ID}}">{{$s.Service}}</a><span class="cell-sub">{{day $s.PeriodStart $s.Granularity}}</span></td>
+  <td class="spark-cell hide-s">{{sparkline .History}}</td>
+  <td class="right num"><strong class="up">{{signedMoney $s.DeltaUSD}}</strong><span class="cell-sub">{{money $s.PrevAmountUSD}} to {{money $s.AmountUSD}}</span></td>
   {{with .Top}}
-  <div class="spike-suspect">
-    {{template "avatar" .DeployEvent}}
-    <div class="who">
-      <span class="who-label">{{confidenceLabel .ConfidenceScore}} · {{pct .ConfidenceScore}}</span>
-      <a class="title" href="{{link "/blame"}}/{{.ID}}">{{deployTitle .DeployEvent}}</a>
-      <div class="sub">{{if .DeployEvent}}{{if .DeployEvent.PRAuthor}}@{{.DeployEvent.PRAuthor}} · {{end}}{{deployRef .DeployEvent}} · {{lead .DeployEvent.OccurredAt $s.PeriodStart}}{{end}}</div>
-    </div>
-    <a class="btn" href="{{link "/anomalies"}}/{{$s.ID}}">Review</a>
-  </div>
+  <td class="full"><a class="cell-title" href="{{link "/blame"}}/{{.ID}}" title="{{deployTitle .DeployEvent}}">{{deployTitle .DeployEvent}}</a><span class="cell-sub">{{if .DeployEvent}}{{if .DeployEvent.PRAuthor}}@{{.DeployEvent.PRAuthor}}, {{end}}{{deployRef .DeployEvent}}, {{lead .DeployEvent.OccurredAt $s.PeriodStart}}{{end}}</span></td>
+  <td>{{template "confidence" .ConfidenceScore}}</td>
   {{else}}
-  <div class="spike-none">{{if .Suspects}}Every suspect was dismissed.{{else if .NoDeploys}}costblame can't name a suspect until it knows about your deploys.{{else}}No deploy landed close enough to suspect.{{end}} <a class="plain" href="{{link "/anomalies"}}/{{$s.ID}}">Look closer</a></div>
+  <td class="full" colspan="2"><span class="muted">{{if .Suspects}}Every suspect was dismissed.{{else if .NoDeploys}}Can't name a suspect until <a class="plain" href="/setup/deploys">deploys are connected</a>.{{else}}No deploy landed close enough to suspect.{{end}}</span></td>
   {{end}}
-</article>
+  <td>{{template "state_badge.html" $s.State}}</td>
+</tr>
 {{end}}

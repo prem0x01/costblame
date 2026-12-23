@@ -9,9 +9,14 @@
   <script src="/static/auth.js" defer></script>
 </head>
 <body class="auth-body">
-  <main class="auth-card">
-    <div class="auth-brand">{{template "logo" 34}}<div class="sidebar-brand-text"><span class="wordmark">costblame</span><span class="tagline">git blame for your cloud bill</span></div></div>
-    {{template "content" .}}
+  <div class="auth-art" aria-hidden="true">
+    <svg viewBox="0 0 500 860" preserveAspectRatio="xMidYMid slice" fill="none"><path class="art-line" d="M-400 640H236V506M236 334V200H1000" stroke-width="44"/><circle class="art-commit" cx="236" cy="420" r="64" stroke-width="44"/></svg>
+  </div>
+  <main class="auth-main">
+    <div class="auth-card">
+      <div class="brand">{{template "logo" 28}}costblame</div>
+      {{template "content" .}}
+    </div>
   </main>
 </body>
 </html>

@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/prem0x01/costblame/internal/correlate"
 	"github.com/prem0x01/costblame/pkg/models"
@@ -92,18 +91,6 @@ func monthly(s models.CostSnapshot) float64 {
 		return s.DeltaUSD * 24 * 30
 	}
 	return s.DeltaUSD * 30
-}
-
-// severity buckets a spike by how far spend moved: high, medium or low.
-func severity(s models.CostSnapshot) string {
-	switch {
-	case s.DeltaPct >= 100 || s.DeltaUSD >= 500:
-		return "high"
-	case s.DeltaPct >= 50 || s.DeltaUSD >= 100:
-		return "medium"
-	default:
-		return "low"
-	}
 }
 
 // confidence buckets a score the same way the engine does: at or above the
@@ -212,38 +199,6 @@ func shortSHA(sha string) string {
 		return sha[:7]
 	}
 	return sha
-}
-
-// initials makes a two-letter avatar from a login or name.
-func initials(name string) string {
-	name = strings.TrimPrefix(strings.TrimSpace(name), "@")
-	if name == "" {
-		return "?"
-	}
-	parts := strings.FieldsFunc(name, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-	var out []rune
-	for _, p := range parts {
-		out = append(out, unicode.ToUpper([]rune(p)[0]))
-		if len(out) == 2 {
-			break
-		}
-	}
-	if len(out) == 1 && len([]rune(parts[0])) > 1 {
-		out = append(out, unicode.ToUpper([]rune(parts[0])[1]))
-	}
-	if len(out) == 0 {
-		return "?"
-	}
-	return string(out)
-}
-
-// avatarHue picks a stable hue for a name so the same person keeps one colour.
-func avatarHue(name string) int {
-	h := 0
-	for _, r := range strings.ToLower(name) {
-		h = (h*31 + int(r)) % 360
-	}
-	return h
 }
 
 // lead says how long before the spike's period began a deploy landed:

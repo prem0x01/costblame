@@ -15,29 +15,29 @@
       <p>No spikes yet</p>
       {{if not .Status.HasCostSource}}
         <p class="muted">costblame can't read your cloud bill yet, so nothing is being checked.</p>
-        <p><a class="btn btn-solid" href="/setup/cost">Connect your cloud bill &rarr;</a></p>
+        <p><a class="btn btn-solid" href="/setup/cost">Connect your cloud bill</a></p>
       {{else}}
         <p class="muted">Spend has stayed within its normal range so far. A spike shows up here as soon as one is detected.</p>
       {{end}}
     {{else}}
       <p>No spikes with this status</p>
-      <p class="muted"><a class="plain" href="{{link "/anomalies"}}?state=all">Show all spikes &rarr;</a></p>
+      <p class="muted"><a class="plain" href="{{link "/anomalies"}}?state=all">Show all spikes</a></p>
     {{end}}
   </div>
 {{else}}
 <div class="table-wrap">
-<table>
+<table class="rows-stack">
   <thead>
-    <tr><th>Service</th><th>Day</th><th class="right">Extra spend</th><th>Suspects</th><th>Best match</th><th>Status</th></tr>
+    <tr><th>Service</th><th class="right">Extra spend</th><th class="right">Change</th><th>Suspects</th><th>Best match</th><th>Status</th></tr>
   </thead>
   <tbody>
     {{range .Anomalies}}
     <tr>
-      <td><span style="display:flex;align-items:center;gap:.55rem"><span class="sev sev-{{severity .CostSnapshot}}"></span><a class="cell-title" href="{{link "/anomalies"}}/{{.ID}}">{{.Service}}</a></span></td>
-      <td class="nowrap">{{day .PeriodStart .Granularity}}</td>
-      <td class="right num"><span class="up" style="font-weight:650">{{signedMoney .DeltaUSD}}</span><span class="muted">{{per .Granularity}}</span><span class="cell-sub">{{money .PrevAmountUSD}} &rarr; {{money .AmountUSD}}</span></td>
-      <td class="num">{{if .Edges.Total}}{{.Edges.Total}}{{if .Edges.Pending}} <span class="muted">({{.Edges.Pending}} pending)</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
-      <td class="score">{{if .Edges.Total}}{{template "confidence" .TopScore}}{{else}}<span class="muted">&mdash;</span>{{end}}</td>
+      <td><a class="cell-title" href="{{link "/anomalies"}}/{{.ID}}">{{.Service}}</a><span class="cell-sub">{{day .PeriodStart .Granularity}}</span></td>
+      <td class="right num"><strong class="up">{{signedMoney .DeltaUSD}}</strong><span class="muted">{{per .Granularity}}</span></td>
+      <td class="right num nowrap hide-s">{{money .PrevAmountUSD}} to {{money .AmountUSD}}</td>
+      <td class="num nowrap hide-s">{{if .Edges.Total}}{{.Edges.Total}}{{if .Edges.Pending}} <span class="muted">({{.Edges.Pending}} pending)</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
+      <td class="score">{{if .Edges.Total}}{{template "confidence" .TopScore}}{{end}}</td>
       <td>{{template "state_badge.html" .State}}</td>
     </tr>
     {{end}}

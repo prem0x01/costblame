@@ -4,7 +4,7 @@
   <p class="page-subtitle">Both are optional. costblame works without them.</p>
 </div>
 
-<section class="card step-card">
+<section class="step-card">
   {{if .Notice}}<div class="form-ok" role="status">{{.Notice}}</div>{{end}}
   {{if .TestOK}}<div class="form-ok" role="status">{{.TestOK}}</div>{{end}}
   {{if .Error}}<div class="form-error" role="alert">{{.Error}}</div>{{end}}
@@ -17,8 +17,8 @@
     {{else if .CanEdit}}
     <details class="more"><summary>How do I get a bot token?</summary>
       <ol class="instructions">
-        <li>Go to <code>api.slack.com/apps</code> → <strong>Create New App</strong> → From scratch.</li>
-        <li><strong>OAuth &amp; Permissions</strong> → add the <code>chat:write</code> bot scope → <strong>Install to Workspace</strong>.</li>
+        <li>Go to <code>api.slack.com/apps</code> &gt; <strong>Create New App</strong> &gt; From scratch.</li>
+        <li><strong>OAuth &amp; Permissions</strong> &gt; add the <code>chat:write</code> bot scope &gt; <strong>Install to Workspace</strong>.</li>
         <li>Copy the <strong>Bot User OAuth Token</strong> (starts with <code>xoxb-</code>) below, and invite the bot to your channel with <code>/invite @your-bot</code>.</li>
       </ol>
     </details>
@@ -67,8 +67,8 @@
   </details>
 
   <div class="step-foot">
-    <a class="btn-link" href="{{if .Live.Complete}}/setup/done{{else}}/setup{{end}}">&larr; Back</a>
-    <a class="btn-primary btn-link-solid" href="/">Go to Home &rarr;</a>
+    <a class="btn-link" href="{{if .Live.Complete}}/setup/done{{else}}/setup{{end}}">Back</a>
+    <a class="btn-primary btn-link-solid" href="/">Go to Home</a>
   </div>
 </section>
 {{end}}

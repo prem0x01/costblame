@@ -15,20 +15,20 @@
 
   {{$aws := .AWS}}
   {{if $aws.Status.Connected}}
-  <div class="card result ok" role="status">
+  <div class="result" role="status">
     <h3><span class="tick">&#10003;</span>Connected.{{if not .Spend}} <span class="muted">AWS returned no spend yet.</span>{{end}}</h3>
     {{with .Spend}}
-    <div class="spend-figures">
-      <div><span class="label">AWS services found</span><b>{{.Count}}</b></div>
-      <div><span class="label">{{day .Latest.Day "DAILY"}}</span><b>{{money .Latest.USD}}</b></div>
-      <div><span class="label">Last {{len .Days}} days</span><b>{{money .Total}}</b></div>
-    </div>
+    <dl class="figures">
+      <div><dt>AWS services found</dt><dd>{{.Count}}</dd></div>
+      <div><dt>{{day .Latest.Day "DAILY"}}</dt><dd>{{money .Latest.USD}}</dd></div>
+      <div><dt>Last {{len .Days}} days</dt><dd>{{money .Total}}</dd></div>
+    </dl>
     {{end}}
     <p class="muted">Last checked {{ago $aws.Status.LastSuccess}}{{if .Live.PollInterval}}, then every {{until .Live.PollInterval}}{{end}}.</p>
     <div class="result-foot">
       {{if .CanEdit}}<form method="post" action="/admin/setup/cost/verify" hx-boost="false" data-busy="Checking…"><button class="btn" type="submit">Check again</button></form>{{end}}
-      {{if .Live.AnySourceConnected}}<a class="btn btn-solid" href="/setup/done">Finish setup &rarr;</a>
-      {{else}}<a class="btn btn-solid" href="/setup/deploys">Next: connect deploys &rarr;</a>{{end}}
+      {{if .Live.AnySourceConnected}}<a class="btn btn-solid" href="/setup/done">Finish setup</a>
+      {{else}}<a class="btn btn-solid" href="/setup/deploys">Next: connect deploys</a>{{end}}
     </div>
   </div>
   {{else if and $aws.Status.LastError (or $aws.Saved $aws.Locked)}}

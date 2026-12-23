@@ -4,35 +4,35 @@
     <h1>You're all set</h1>
     <p class="page-subtitle">costblame is watching your cloud bill and your deploys.</p>
   </div>
-  <a class="btn btn-solid" href="/">Go to Home &rarr;</a>
+  <a class="btn btn-solid" href="/">Go to Home</a>
 </div>
 
 <div class="wizard-page">
 <div class="tools">
-  <div class="card tool">
+  <div class="tool">
     <div class="tool-main"><h3>Cloud bill <span class="pill pill-done">Connected</span></h3>
     <p class="muted">AWS Cost Explorer, last checked {{ago .Live.Cost.LastSuccess}}{{if .Live.PollInterval}}, then every {{until .Live.PollInterval}}{{end}}</p></div>
     <a class="btn" href="/setup/cost">Manage</a>
   </div>
   {{range .Cards}}{{if .Status.Enabled}}
-  <div class="card tool">
+  <div class="tool">
     <div class="tool-main"><h3>{{.Title}} {{if .Status.Connected}}<span class="pill pill-done">Connected</span>{{else}}<span class="pill pill-pending">Waiting for first event</span>{{end}}</h3>
     <p class="muted">{{if .NeedsDetail}}<strong class="warn-ink">Can't trigger alerts yet:</strong> costblame doesn't know which services these deploys change.{{else if .Status.Connected}}Last event {{ago .Status.LastDelivery}}{{end}}</p></div>
     <a class="btn{{if .NeedsDetail}} btn-solid{{end}}" href="/setup/deploys/{{.Name}}">{{if .NeedsDetail}}Fix this{{else}}Manage{{end}}</a>
   </div>
   {{end}}{{end}}
-  <div class="card tool">
+  <div class="tool">
     <div class="tool-main"><h3>Slack alerts {{if .Live.SlackConfigured}}<span class="pill pill-done">On</span>{{else}}<span class="pill pill-neutral">Optional</span>{{end}}</h3>
     <p class="muted">A message when costblame is confident which deploy caused a spike.</p></div>
     <a class="btn" href="/setup/extras">{{if .Live.SlackConfigured}}Manage{{else}}Add{{end}}</a>
   </div>
-  <div class="card tool">
+  <div class="tool">
     <div class="tool-main"><h3>AI explanations {{if ne .Live.Narrative "template"}}<span class="pill pill-done">{{.Live.Narrative}}</span>{{else}}<span class="pill pill-neutral">Optional</span>{{end}}</h3>
     <p class="muted">Spikes explained in a short written note instead of a fixed sentence.</p></div>
     <a class="btn" href="/setup/extras">{{if ne .Live.Narrative "template"}}Manage{{else}}Add{{end}}</a>
   </div>
 </div>
-<p class="more-link"><a class="link-quiet" href="/setup/deploys">Connect another deploy tool &rarr;</a></p>
+<p class="more-link"><a class="link-quiet" href="/setup/deploys">Connect another deploy tool</a></p>
 
 <h2 class="wizard-title">What happens now</h2>
 <ol class="steps-plain">

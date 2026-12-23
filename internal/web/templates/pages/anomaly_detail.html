@@ -8,45 +8,35 @@
   </div>
 </div>
 
-<h2 class="part">What happened</h2>
-<div class="card hero-figures">
-  <div>
-    <div class="label">Spend that {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}}</div>
-    <div class="value">{{money $a.AmountUSD}}</div>
-    <div class="sub">{{money $a.PrevAmountUSD}} the {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}} before{{if .Baseline}}, normally about {{money .Baseline}}{{end}}</div>
-  </div>
-  <div>
-    <div class="label">Extra spend</div>
-    <div class="value up">{{signedMoney $a.DeltaUSD}}<small>{{per $a.Granularity}}</small></div>
-    <div class="sub">{{signedPct $a.DeltaPct}}</div>
-  </div>
-  <div>
-    <div class="label">If it continues</div>
-    <div class="value">≈ {{moneyShort (monthly $a)}}<small>/month</small></div>
-    <div class="sub">projected over 30 days</div>
-  </div>
-</div>
+<dl class="figures">
+  <div><dt>Spend that {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}}</dt><dd>{{money $a.AmountUSD}}<span class="sub">{{if .Baseline}}normally about {{money .Baseline}}{{else}}{{money $a.PrevAmountUSD}} before{{end}}</span></dd></div>
+  <div><dt>Extra spend</dt><dd class="up">{{signedMoney $a.DeltaUSD}}<small>{{per $a.Granularity}}</small><span class="sub">{{signedPct $a.DeltaPct}} on the {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}} before</span></dd></div>
+  <div><dt>If it continues</dt><dd>{{moneyShort (monthly $a)}}<small>/month</small><span class="sub">projected over 30 days</span></dd></div>
+</dl>
 
-<div class="card chart-panel">
+<section>
   <div class="section-head">
-    <h2>Spend over time</h2>
+    <h2>What happened</h2>
     <div class="legend">
-      <span><i class="l-spend"></i>Spend</span>
+      <span><i></i>Spend</span>
       <span><i class="l-base"></i>Normal</span>
       <span><i class="l-spike"></i>Spike</span>
-      {{if .Edges}}<span><i class="l-deploy"></i>Suspect deploy</span>{{end}}
+      {{if .Edges}}<span><i class="l-deploy"></i>Top suspect</span>{{end}}
     </div>
   </div>
   <div class="chart-scroll">{{costChart .History $a .Edges}}</div>
-</div>
+</section>
 
 <section class="section">
-  <h2 class="part">What probably caused it</h2>
+  <div class="section-head">
+    <h2>What probably caused it</h2>
+    {{if .Edges}}<p class="muted">{{if .Counts.Pending}}{{.Counts.Pending}} still need{{if eq .Counts.Pending 1}}s{{end}} a decision. {{end}}Confirm the deploy that did it and rule out the rest.</p>{{end}}
+  </div>
   {{if and (not .Edges) (not .Status.HasDeploySource)}}
     <div class="empty-state">
       <p>costblame doesn't know where you deploy yet</p>
       <p class="muted">Connect GitHub, GitLab or ArgoCD, and it can name the deploys behind spikes like this one.</p>
-      <p><a class="btn btn-solid" href="/setup/deploys">Connect deploys &rarr;</a></p>
+      <p><a class="btn btn-solid" href="/setup/deploys">Connect deploys</a></p>
     </div>
   {{else if not .Edges}}
     <div class="empty-state">
@@ -59,13 +49,11 @@
       </ul>
     </div>
   {{else}}
-    <p class="part-help">{{if .Counts.Pending}}{{.Counts.Pending}} still need{{if eq .Counts.Pending 1}}s{{end}} a decision. {{end}}Most likely first. Confirm the deploy that caused this and rule out the rest.</p>
     <div class="suspects">
       {{range .Suspects}}{{template "suspect_card.html" .}}{{end}}
     </div>
     {{if .NoPRData}}
     <div class="hint-bar">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v5M12 8v.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
       <span>These deploys have no pull request or author yet. <a href="/setup/deploys">Add an access token</a> to see who shipped what and which files changed.</span>
     </div>
     {{end}}

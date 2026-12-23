@@ -14,20 +14,20 @@
     {{if eq .Selected "active"}}
       <p>No suspects yet</p>
       {{if not .Status.Ready}}
-        <p class="muted">costblame needs your cloud bill and your deploys connected before it can match one to the other. <a class="plain" href="/setup">See what's left &rarr;</a></p>
+        <p class="muted">costblame needs your cloud bill and your deploys connected before it can match one to the other. <a class="plain" href="/setup">See what's left</a></p>
       {{else}}
         <p class="muted">Nothing to match right now. When a spike follows a deploy, the deploy shows up here within a minute.</p>
       {{end}}
     {{else}}
       <p>No {{.Selected}} suspects</p>
-      <p class="muted"><a class="plain" href="{{link "/blame"}}?status=active">Show open suspects &rarr;</a></p>
+      <p class="muted"><a class="plain" href="{{link "/blame"}}?status=active">Show open suspects</a></p>
     {{end}}
   </div>
 {{else}}
 <div class="table-wrap">
-<table>
+<table class="rows-stack">
   <thead>
-    <tr><th>Deploy</th><th>Spike</th><th>Author</th><th>Confidence</th><th>Status</th><th>Deployed</th><th></th></tr>
+    <tr><th>Deploy</th><th>Spike</th><th>Match</th><th>Status</th><th></th></tr>
   </thead>
   <tbody>
     {{range .Edges}}{{template "blame_row.html" .}}{{end}}

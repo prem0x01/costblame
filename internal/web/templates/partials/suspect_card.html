@@ -1,39 +1,25 @@
 {{define "suspect_card.html"}}
 {{$e := .Edge}}{{$d := $e.DeployEvent}}
-<article class="card suspect{{if eq .Rank 0}}{{if ne $e.Status "dismissed"}} top{{end}}{{end}}{{if eq $e.Status "dismissed"}} is-dismissed{{end}}" id="suspect-{{$e.ID}}">
-  {{template "avatar" $d}}
+<article class="suspect{{if eq .Rank 0}}{{if ne $e.Status "dismissed"}} top{{end}}{{end}}{{if eq $e.Status "dismissed"}} is-dismissed{{end}}" id="suspect-{{$e.ID}}">
+  <div class="suspect-score">{{pct $e.ConfidenceScore}}<small>{{confidence $e.ConfidenceScore}}</small></div>
   <div class="suspect-main">
-    <div class="suspect-title">
-      {{if eq .Rank 0}}{{if ne $e.Status "dismissed"}}<span class="badge badge-rank">Most likely</span>{{end}}{{end}}
-      <a href="{{link "/blame"}}/{{$e.ID}}">{{deployTitle $d}}</a>
-    </div>
+    <div class="suspect-title"><a href="{{link "/blame"}}/{{$e.ID}}">{{deployTitle $d}}</a></div>
     <div class="suspect-meta">
-      {{if $d}}
-        {{if $d.PRAuthor}}<span>@{{$d.PRAuthor}}</span><span>·</span>{{end}}
-        <span class="chip"><code>{{deployRef $d}}</code></span>
-        <span>{{$d.Repository}}{{if $d.Branch}}@{{$d.Branch}}{{end}}</span><span>·</span>
-        <span title="{{when $d.OccurredAt}}">deployed {{if $e.CostSnapshot}}{{lead $d.OccurredAt $e.CostSnapshot.PeriodStart}} the spike{{else}}{{ago $d.OccurredAt}}{{end}}</span>
-      {{end}}
+      {{if $d}}{{if $d.PRAuthor}}@{{$d.PRAuthor}} shipped {{end}}<code>{{deployRef $d}}</code> in {{$d.Repository}}, <span title="{{when $d.OccurredAt}}">{{if $e.CostSnapshot}}{{lead $d.OccurredAt $e.CostSnapshot.PeriodStart}} the spike{{else}}{{ago $d.OccurredAt}}{{end}}</span>{{end}}
     </div>
   </div>
   <div class="suspect-side">
-    {{template "confidence" $e.ConfidenceScore}}
-    {{template "status_label" $e.Status}}
-  </div>
-  <div class="evidence">
-    {{range $e.ConfidenceFactors}}
-      {{if .Weight}}<span class="ev{{if ge .Score 0.75}} ev-strong{{end}}{{if eq .Score 0.0}} ev-weak{{end}}" title="{{.Reason}}"><b>{{factorLabel .Name}}</b> {{evidence .}}</span>
-      {{else}}<span class="ev ev-none" title="{{.Reason}}">{{factorLabel .Name}}: not used</span>{{end}}
-    {{end}}
-  </div>
-  <div class="suspect-foot">
-    <span>{{if $e.ReviewedBy}}{{statusLabel $e.Status}} by {{$e.ReviewedBy}}{{with $e.ReviewedAt}} · {{ago .}}{{end}}{{else}}<a class="link-quiet" href="{{link "/blame"}}/{{$e.ID}}">Why this score &rarr;</a>{{end}}</span>
     {{if or (eq $e.Status "pending") (eq $e.Status "resolved")}}
     <div class="actions">
-      <button class="btn btn-confirm" hx-post="{{link "/blame"}}/{{$e.ID}}/confirm" hx-vals='{"view":"card","rank":"{{.Rank}}"}' hx-target="#suspect-{{$e.ID}}" hx-swap="outerHTML swap:120ms settle:250ms">Confirm cause</button>
-      <button class="btn btn-dismiss" hx-post="{{link "/blame"}}/{{$e.ID}}/dismiss" hx-vals='{"view":"card","rank":"{{.Rank}}"}' hx-target="#suspect-{{$e.ID}}" hx-swap="outerHTML swap:120ms settle:250ms">Not this one</button>
+      <button class="btn{{if eq .Rank 0}} btn-confirm{{end}}" hx-post="{{link "/blame"}}/{{$e.ID}}/confirm" hx-vals='{"view":"card","rank":"{{.Rank}}"}' hx-target="#suspect-{{$e.ID}}" hx-swap="outerHTML">Confirm cause</button>
+      <button class="btn btn-dismiss" hx-post="{{link "/blame"}}/{{$e.ID}}/dismiss" hx-vals='{"view":"card","rank":"{{.Rank}}"}' hx-target="#suspect-{{$e.ID}}" hx-swap="outerHTML">Not this one</button>
     </div>
-    {{end}}
+    {{else}}{{template "status_label" $e.Status}}
+    {{if $e.ReviewedBy}}<span class="reviewed">by {{$e.ReviewedBy}}{{with $e.ReviewedAt}}, {{ago .}}{{end}}</span>{{end}}{{end}}
   </div>
+  <dl class="evidence">
+    {{range $e.ConfidenceFactors}}<div class="{{if not .Weight}}none{{else if ge .Score 0.75}}strong{{end}}" title="{{.Reason}}"><dt>{{factorLabel .Name}}</dt><dd>{{if .Weight}}{{evidence .}}{{else}}not used{{end}}</dd></div>
+    {{end}}
+  </dl>
 </article>
 {{end}}

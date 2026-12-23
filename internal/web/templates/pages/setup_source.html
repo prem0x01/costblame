@@ -18,7 +18,7 @@
   {{else if not $c.Status.Enabled}}
     {{if .CanEdit}}
     <p class="wizard-lead">costblame will create a secret, then show you exactly what to paste into {{$c.Title}}.</p>
-    <form method="post" action="/admin/setup/deploys/{{$c.Name}}/connect" hx-boost="false"><button type="submit" class="btn btn-solid">Start &rarr;</button></form>
+    <form method="post" action="/admin/setup/deploys/{{$c.Name}}/connect" hx-boost="false"><button type="submit" class="btn btn-solid">Start</button></form>
     {{else}}<p class="muted">Ask an administrator to connect this.</p>{{end}}
   {{else}}
 
@@ -40,14 +40,14 @@
       <div class="task-body">
         <h3>Add a webhook in GitHub</h3>
         {{if $c.Status.Connected}}<details class="more"><summary>Done. Show the settings</summary>{{end}}
-        <p>Open your repository (or your organization, to cover every repository) and go to <strong>Settings → Webhooks → Add webhook</strong>. Fill in:</p>
+        <p>Open your repository (or your organization, to cover every repository) and go to <strong>Settings &gt; Webhooks &gt; Add webhook</strong>. Fill in:</p>
         <dl class="fields">
           <dt>Payload URL</dt><dd>{{template "copyrow" (dict "ID" "url-github" "Text" $c.WebhookURL "Label" "Payload URL")}}</dd>
           <dt>Content type</dt><dd><code>application/json</code></dd>
           <dt>Secret</dt><dd>{{template "webhook_secret" $c}}</dd>
           <dt>Events</dt><dd>Choose <strong>Let me select individual events</strong>, tick <strong>Workflow runs</strong>, and untick <strong>Pushes</strong>. Tick <strong>Deployment statuses</strong> too if you use GitHub Deployments.</dd>
         </dl>
-        <p class="muted">Press <strong>Add webhook</strong>. GitHub sends a test event straight away, and this page turns green by itself.</p>
+        <p class="muted">Press <strong>Add webhook</strong>. GitHub sends a test event straight away, and this page updates by itself.</p>
         {{if $c.Status.Connected}}</details>{{end}}
       </div>
     </section>
@@ -58,13 +58,13 @@
       <div class="task-body">
         <h3>Add a webhook in GitLab</h3>
         {{if $c.Status.Connected}}<details class="more"><summary>Done. Show the settings</summary>{{end}}
-        <p>Open your project and go to <strong>Settings → Webhooks → Add new webhook</strong>. Fill in:</p>
+        <p>Open your project and go to <strong>Settings &gt; Webhooks &gt; Add new webhook</strong>. Fill in:</p>
         <dl class="fields">
           <dt>URL</dt><dd>{{template "copyrow" (dict "ID" "url-gitlab" "Text" $c.WebhookURL "Label" "URL")}}</dd>
           <dt>Secret token</dt><dd>{{template "webhook_secret" $c}}</dd>
           <dt>Trigger</dt><dd>Tick <strong>Pipeline events</strong>.</dd>
         </dl>
-        <p class="muted">Press <strong>Add webhook</strong>, then <strong>Test → Pipeline events</strong>. This page turns green by itself.</p>
+        <p class="muted">Press <strong>Add webhook</strong>, then <strong>Test &gt; Pipeline events</strong>. This page updates by itself.</p>
         {{if $c.Status.Connected}}</details>{{end}}
       </div>
     </section>
@@ -91,7 +91,7 @@
       <span class="step-num">{{if $c.Status.Connected}}&#10003;{{else}}3{{end}}</span>
       <div class="task-body">
         <h3>Subscribe your applications</h3>
-        <p>Run this for each application, then sync one. This page turns green by itself.</p>
+        <p>Run this for each application, then sync one. This page updates by itself.</p>
         {{template "code" (dict "ID" "argo-sub" "Text" "kubectl -n argocd annotate application <your-app> \\\n  notifications.argoproj.io/subscribe.on-costblame-deploy.costblame=\"\"")}}
       </div>
     </section>
@@ -133,7 +133,7 @@
     <p>The webhook says that something shipped, not what was in it. With a read-only token costblame can look up the pull request, its author and the changed files.</p>
     <p><a class="plain" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Create a fine-grained token</a>, select your repositories, and under <strong>Repository permissions</strong> set <strong>Pull requests</strong> to <strong>Read-only</strong>. Nothing else is needed.</p>
     {{else}}
-    <p>The webhook says that something shipped, not what was in it. With a token costblame can look up the changed files. In GitLab open <strong>Settings → Access tokens</strong> and create one with the <code>read_api</code> scope.</p>
+    <p>The webhook says that something shipped, not what was in it. With a token costblame can look up the changed files. In GitLab open <strong>Settings &gt; Access tokens</strong> and create one with the <code>read_api</code> scope.</p>
     {{end}}
     {{range $c.Warnings}}{{if and $has $c.Status.Connected}}<div class="form-warn" role="note">{{.}}</div>{{end}}{{end}}
     {{if .CanEdit}}
@@ -143,12 +143,12 @@
         <span class="hint">Stored encrypted on this server.</span>
       </label>
       {{if eq $c.Name "github"}}
-      <label>Which workflows are deploys? <span class="hint">Optional</span>
+      <label><span>Which workflows are deploys? <span class="optional">(optional)</span></span>
         <input type="text" name="deploy_workflows" value="{{$c.Workflows}}" placeholder="Deploy, release.yml">
         <span class="hint">Separate names with commas. If empty, every successful workflow run on your main, release or deploy branches counts.</span>
       </label>
       {{else}}
-      <label>GitLab address <span class="hint">Only if you host GitLab yourself</span>
+      <label><span>GitLab address <span class="optional">(only if you host it yourself)</span></span>
         <input type="text" name="base_url" value="{{$c.BaseURL}}" placeholder="https://gitlab.example.com">
       </label>
       {{end}}

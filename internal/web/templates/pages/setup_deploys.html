@@ -12,15 +12,15 @@
 
   <div class="tools">
   {{range .Cards}}
-    <div class="card tool" id="src-{{.Name}}">
+    <div class="tool" id="src-{{.Name}}">
       <div class="tool-main">
         <h3>{{.Title}}
           {{if .Status.Connected}}<span class="pill pill-done">Connected</span>
           {{else if .Status.Enabled}}<span class="pill pill-pending">Waiting for first event</span>{{end}}</h3>
         <p class="muted">{{.Blurb}}{{if and .Status.Connected .NeedsDetail}} <strong class="warn-ink">One more step before it can alert.</strong>{{end}}</p>
       </div>
-      {{if or .Status.Enabled .Locked}}<a class="btn{{if not .Status.Connected}} btn-solid{{end}}" href="/setup/deploys/{{.Name}}">{{if or .Status.Connected .Locked}}Manage{{else}}Continue &rarr;{{end}}</a>
-      {{else if $.CanEdit}}<form method="post" action="/admin/setup/deploys/{{.Name}}/connect" hx-boost="false"><button type="submit" class="btn">Connect &rarr;</button></form>{{end}}
+      {{if or .Status.Enabled .Locked}}<a class="btn{{if not .Status.Connected}} btn-solid{{end}}" href="/setup/deploys/{{.Name}}">{{if or .Status.Connected .Locked}}Manage{{else}}Continue{{end}}</a>
+      {{else if $.CanEdit}}<form method="post" action="/admin/setup/deploys/{{.Name}}/connect" hx-boost="false"><button type="submit" class="btn">Connect</button></form>{{end}}
     </div>
   {{end}}
   </div>

@@ -8,7 +8,7 @@
 <div class="source-state wait" id="state-{{.Source.Name}}" role="status"
      hx-get="/setup/deploys/{{.Source.Name}}/status" hx-trigger="every 3s" hx-swap="outerHTML">
   <span class="state-dot pulse"></span>
-  <span><strong>Waiting for the first event.</strong> Follow the steps below; this turns green as soon as one arrives.</span>
+  <span><strong>Waiting for the first event.</strong> Follow the steps below; this updates as soon as one arrives.</span>
 </div>
 {{end}}
 {{end}}

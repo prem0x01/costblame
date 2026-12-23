@@ -9,30 +9,26 @@
   {{template "status_badge.html" $e}}
 </div>
 
-
-<div class="callout">
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M12 3a6 6 0 0 0-3.5 10.9V16h7v-2.1A6 6 0 0 0 12 3ZM9.5 19h5M10.5 21.5h3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-  <div>
+<div class="summary">
     {{if $e.Narrative}}<p>{{$e.Narrative}}</p>
     {{else if and $a $d}}<p>{{$a.Service}} spend rose {{signedMoney $a.DeltaUSD}}{{per $a.Granularity}} ({{signedPct $a.DeltaPct}}). This deploy landed {{lead $d.OccurredAt $a.PeriodStart}} it and is a <strong>{{confidenceLabel $e.ConfidenceScore | lower}}</strong> at {{pct $e.ConfidenceScore}} confidence. It stayed below the alert threshold, so no alert was sent.</p>
     {{else}}<p>The spike or the deploy for this suspect is no longer stored.</p>{{end}}
-  </div>
 </div>
 
 {{if $a}}
-<div class="card chart-panel" style="margin:1rem 0">
+<section>
   <div class="section-head">
     <h2>{{$a.Service}} spend</h2>
-    <div class="legend"><span><i class="l-spend"></i>Spend</span><span><i class="l-base"></i>Normal</span><span><i class="l-spike"></i>Spike</span><span><i class="l-deploy"></i>This deploy</span></div>
+    <div class="legend"><span><i></i>Spend</span><span><i class="l-base"></i>Normal</span><span><i class="l-spike"></i>Spike</span><span><i class="l-deploy"></i>This deploy</span></div>
   </div>
   <div class="chart-scroll">{{costChart .History $a (slice1 $e)}}</div>
-</div>
+</section>
 {{end}}
 
 <div class="two-col">
   <div>
 
-    <div class="card panel">
+    <div>
       <div class="section-head">
         <div><h2>Why this score</h2><p class="muted">Up to four checks, weighted and added up.</p></div>
         {{template "confidence" $e.ConfidenceScore}}
@@ -44,7 +40,7 @@
           <span class="factor-score">{{if .Weight}}{{pct .Score}}{{else}}<span class="muted">not used</span>{{end}}</span>
         </div>
         <div class="factor-bar"><div class="factor-bar-fill" style="width: {{scoreWidth .Score}}"></div></div>
-        <span class="factor-reason">{{.Reason}}{{if .Weight}} · counts for {{pct .Weight}} of the score{{end}}</span>
+        <span class="factor-reason">{{.Reason}}{{if .Weight}}. Counts for {{pct .Weight}} of the score.{{end}}</span>
       </div>
       {{end}}
     </div>
@@ -52,22 +48,19 @@
 
   <aside>
     {{if $d}}
-    <div class="card panel">
+    <div>
       <h2>The deploy</h2>
-      <div style="display:flex;gap:.75rem;align-items:center;margin-bottom:1rem">
-        {{if $d.PRAuthor}}<span class="avatar lg" style="--h:{{avatarHue $d.PRAuthor}}">{{initials $d.PRAuthor}}</span>{{else}}<span class="avatar lg unknown">?</span>{{end}}
-        <div><div style="font-weight:650">{{if $d.PRAuthor}}@{{$d.PRAuthor}}{{else}}Author unknown{{end}}</div><div class="muted" style="font-size:.8rem">{{if $d.PRTeam}}{{$d.PRTeam}} · {{end}}{{$d.Source}}</div></div>
-      </div>
       <dl class="kv">
-        <dt>Change</dt><dd>{{if $d.PRNumber}}PR #{{$d.PRNumber}} · {{end}}<code>{{shortSHA $d.CommitSHA}}</code></dd>
+        <dt>Author</dt><dd>{{if $d.PRAuthor}}@{{$d.PRAuthor}}{{else}}<span class="muted">unknown</span>{{end}}{{if $d.PRTeam}}, {{$d.PRTeam}}{{end}}</dd>
+        <dt>Change</dt><dd>{{if $d.PRNumber}}PR #{{$d.PRNumber}}, {{end}}<code>{{shortSHA $d.CommitSHA}}</code></dd>
         <dt>Repository</dt><dd>{{$d.Repository}}{{if $d.Branch}} <span class="muted">@{{$d.Branch}}</span>{{end}}</dd>
         {{if $d.Environment}}<dt>Environment</dt><dd>{{$d.Environment}}</dd>{{end}}
         <dt>Deployed</dt><dd>{{when $d.OccurredAt}}{{if $a}}<br><span class="muted">{{lead $d.OccurredAt $a.PeriodStart}} the spike</span>{{end}}</dd>
-        {{if $d.InferredServices}}<dt>Touches</dt><dd>{{range $i, $s := $d.InferredServices}}{{if $i}} {{end}}<span class="chip">{{$s}}</span>{{end}}</dd>{{end}}
-        {{if $d.PRLabels}}<dt>Labels</dt><dd>{{range $i, $s := $d.PRLabels}}{{if $i}} {{end}}<span class="chip">{{$s}}</span>{{end}}</dd>{{end}}
+        {{if $d.InferredServices}}<dt>Touches</dt><dd>{{range $i, $s := $d.InferredServices}}<span class="chip">{{$s}}</span>{{end}}</dd>{{end}}
+        {{if $d.PRLabels}}<dt>Labels</dt><dd>{{range $i, $s := $d.PRLabels}}<span class="chip">{{$s}}</span>{{end}}</dd>{{end}}
       </dl>
       {{if $d.ChangedFiles}}
-      <h3 style="margin-top:1rem">Changed files <span class="muted" style="font-weight:500">{{len $d.ChangedFiles}}</span></h3>
+      <h3 style="margin-top:20px">Changed files <span class="muted" style="font-weight:500">{{len $d.ChangedFiles}}</span></h3>
       <ul class="files">{{range $i, $f := $d.ChangedFiles}}{{if lt $i 10}}<li title="{{$f}}">{{$f}}</li>{{end}}{{end}}</ul>
       {{if gt (len $d.ChangedFiles) 10}}<p class="muted" style="font-size:.76rem;margin:.3rem 0 0">and {{add (len $d.ChangedFiles) -10}} more</p>{{end}}
       {{else if not $d.PRNumber}}
@@ -77,15 +70,15 @@
     {{end}}
 
     {{if $a}}
-    <div class="card panel" style="margin-top:1rem">
+    <div>
       <h2>The spike</h2>
       <dl class="kv">
         <dt>Service</dt><dd>{{$a.Service}}</dd>
-        <dt>Extra spend</dt><dd class="up" style="font-weight:650">{{signedMoney $a.DeltaUSD}}{{per $a.Granularity}} · {{signedPct $a.DeltaPct}}</dd>
-        <dt>If it continues</dt><dd>≈ {{moneyShort (monthly $a)}}/month</dd>
+        <dt>Extra spend</dt><dd class="up" style="font-weight:600">{{signedMoney $a.DeltaUSD}}{{per $a.Granularity}}, {{signedPct $a.DeltaPct}}</dd>
+        <dt>If it continues</dt><dd>{{moneyShort (monthly $a)}}/month</dd>
         <dt>Period</dt><dd>{{day $a.PeriodStart $a.Granularity}}</dd>
       </dl>
-      <p style="margin:1rem 0 0"><a class="link-quiet" href="{{link "/anomalies"}}/{{$e.CostSnapshotID}}">See every suspect for this spike &rarr;</a></p>
+      <p style="margin:1rem 0 0"><a class="link-quiet" href="{{link "/anomalies"}}/{{$e.CostSnapshotID}}">See every suspect for this spike</a></p>
     </div>
     {{end}}
   </aside>

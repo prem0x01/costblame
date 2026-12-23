@@ -15,9 +15,9 @@
     </tbody>
   </table>
   <div class="pager">
-    {{if .HasPrev}}<a class="btn" href="/admin/audit?page={{.PrevPage}}">&larr; Newer</a>{{end}}
+    {{if .HasPrev}}<a class="btn" href="/admin/audit?page={{.PrevPage}}">Newer</a>{{end}}
     <span class="muted">Page {{.Page}} of {{.Pages}}</span>
-    {{if .HasNext}}<a class="btn" href="/admin/audit?page={{.NextPage}}">Older &rarr;</a>{{end}}
+    {{if .HasNext}}<a class="btn" href="/admin/audit?page={{.NextPage}}">Older</a>{{end}}
   </div>
 </section>
 {{end}}

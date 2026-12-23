@@ -298,8 +298,8 @@ func TestDashboard_CountsAreExactBeyondAHundred(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d", code)
 	}
-	if !strings.Contains(body, `data-countup="120"`) {
-		t.Errorf("the candidates card should read exactly 120:\n%s", body)
+	if !strings.Contains(body, `>120 need review</a>`) {
+		t.Errorf("the review count should read exactly 120:\n%s", body)
 	}
 	for _, link := range []string{`href="/anomalies?state=candidates"`, `href="/anomalies?state=unblamed"`, `href="/blame?status=resolved"`, `href="/blame?status=confirmed"`} {
 		if !strings.Contains(body, link) {

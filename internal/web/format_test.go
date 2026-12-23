@@ -69,9 +69,6 @@ func TestLabelsAndBuckets(t *testing.T) {
 	if confidence(0.8) != "strong" || confidence(0.5) != "medium" || confidence(0.2) != "weak" {
 		t.Error("confidence buckets")
 	}
-	if initials("alice") != "AL" || initials("priya shah") != "PS" || initials("") != "?" || initials("@bob-smith") != "BS" {
-		t.Errorf("initials: %q %q %q %q", initials("alice"), initials("priya shah"), initials(""), initials("@bob-smith"))
-	}
 	start := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 	if lead(start.Add(-6*time.Hour), start) != "6h before" || lead(start.Add(-72*time.Hour), start) != "3d before" || lead(start.Add(time.Hour), start) != "during the spike" {
 		t.Error("lead")
@@ -127,7 +124,7 @@ func TestCostChartEscapesDeployText(t *testing.T) {
 			t.Errorf("chart contains unescaped %q", bad)
 		}
 	}
-	if !strings.Contains(svg, "&lt;script") || !strings.Contains(svg, "cc-spike") || !strings.Contains(svg, "normal ≈ $100/day") {
+	if !strings.Contains(svg, "&lt;script") || !strings.Contains(svg, "cc-spike") || !strings.Contains(svg, "$100 normal") {
 		t.Errorf("chart is missing expected parts:\n%s", svg)
 	}
 	if strings.Count(svg, "cc-deploy-top") != 1 || strings.Count(svg, "<text x=") != 1 {

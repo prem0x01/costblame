@@ -14,7 +14,7 @@
   {{else}}
   <p>No deploys yet</p>
   <p class="muted">costblame doesn't know where you deploy yet.</p>
-  <p><a class="btn btn-solid" href="/setup/deploys">Connect deploys &rarr;</a></p>
+  <p><a class="btn btn-solid" href="/setup/deploys">Connect deploys</a></p>
   {{end}}
 </div>
 {{else}}
@@ -25,14 +25,13 @@
 </div>
 {{end}}{{end}}
 <div class="table-wrap">
-<table>
-  <thead><tr><th>Deploy</th><th>Author</th><th>Services it touches</th><th>When</th></tr></thead>
+<table class="rows-stack">
+  <thead><tr><th>Deploy</th><th>Services it touches</th><th>When</th></tr></thead>
   <tbody>
   {{range .Deploys}}
   <tr>
-    <td><span class="cell-title wide" title="{{deployTitle .}}">{{deployTitle .}}</span><span class="cell-sub wide">{{deployRef .}} · {{.Repository}}{{if .Branch}} · {{.Branch}}{{end}}</span></td>
-    <td><span class="person">{{template "avatar" .}}{{if .PRAuthor}}@{{.PRAuthor}}{{else}}<span class="muted">unknown</span>{{end}}</span></td>
-    <td>{{range .InferredServices}}<span class="chip">{{.}}</span> {{else}}<span class="muted">none found</span>{{end}}</td>
+    <td class="full"><span class="cell-title wide" title="{{deployTitle .}}">{{deployTitle .}}</span><span class="cell-sub wide">{{if .PRAuthor}}@{{.PRAuthor}}, {{end}}{{deployRef .}} in {{.Repository}}{{if .Branch}}, {{.Branch}} branch{{end}}</span></td>
+    <td>{{range .InferredServices}}<span class="chip">{{.}}</span>{{else}}<span class="muted">none found</span>{{end}}</td>
     <td class="muted nowrap" title="{{when .OccurredAt}}">{{ago .OccurredAt}}</td>
   </tr>
   {{end}}

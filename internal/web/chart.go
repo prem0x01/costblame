@@ -39,28 +39,26 @@ func sparkline(snaps []models.CostSnapshot) template.HTML {
 	if maxV == 0 {
 		maxV = 1
 	}
-	step := (sparkW - 4) / float64(len(snaps)-1)
+	step := (sparkW - 8) / float64(len(snaps)-1)
 	pts := make([]string, len(snaps))
 	var lx, ly float64
 	for i, s := range snaps {
-		lx = 2 + step*float64(i)
-		ly = 2 + (sparkH-4)*(1-s.AmountUSD/maxV)
+		lx = 4 + step*float64(i)
+		ly = 5 + (sparkH-10)*(1-s.AmountUSD/maxV)
 		pts[i] = fmt.Sprintf("%.1f,%.1f", lx, ly)
 	}
-	line := strings.Join(pts, " ")
-	area := fmt.Sprintf("2,%.1f %s %.1f,%.1f", sparkH, line, lx, sparkH)
-	return template.HTML(fmt.Sprintf(`<svg class="spark" viewBox="0 0 %.0f %.0f" preserveAspectRatio="none" role="img" aria-label="recent spend trend">`+
-		`<polygon class="spark-area" points="%s"/><polyline class="spark-line" points="%s"/><circle class="spark-dot" cx="%.1f" cy="%.1f" r="3"/></svg>`,
-		sparkW, sparkH, area, line, lx, ly))
+	return template.HTML(fmt.Sprintf(`<svg class="spark" viewBox="0 0 %.0f %.0f" role="img" aria-label="recent spend trend">`+
+		`<polyline class="spark-line" points="%s"/><polyline class="spark-line spark-rise" points="%s"/><circle class="spark-dot" cx="%.1f" cy="%.1f" r="4"/></svg>`,
+		sparkW, sparkH, strings.Join(pts[:len(pts)-1], " "), strings.Join(pts[len(pts)-2:], " "), lx, ly))
 }
 
 // ---- costChart: the spend timeline on the spike and suspect pages ----
 
 const (
 	chartW     = 1100.0
-	chartH     = 300.0
-	chartLeft  = 56.0
-	chartRight = 16.0
+	chartH     = 280.0
+	chartLeft  = 48.0
+	chartRight = 104.0 // room for the labels at the end of the line
 	chartTop   = 28.0
 	chartBot   = 30.0
 )
@@ -112,13 +110,13 @@ func costChart(history []models.CostSnapshot, spike models.CostSnapshot, suspect
 
 	// The spike's period.
 	sx0, sx1 := xAt(spike.PeriodStart), xAt(spike.PeriodEnd)
-	fmt.Fprintf(&b, `<rect class="cc-spike" x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="4"/>`, sx0, chartTop, sx1-sx0, innerH)
+	fmt.Fprintf(&b, `<rect class="cc-spike" x="%.1f" y="%.1f" width="%.1f" height="%.1f"/>`, sx0, chartTop, sx1-sx0, innerH)
 
 	// Normal level: the median of the periods before the spike.
 	if base, ok := baseline(pts, spike); ok {
 		y := yAt(base)
 		fmt.Fprintf(&b, `<line class="cc-base" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>`, chartLeft, chartW-chartRight, y, y)
-		fmt.Fprintf(&b, `<text class="cc-base-label" x="%.1f" y="%.1f">normal ≈ %s%s</text>`, chartLeft+6, y-6, esc(moneyShort(base)), per(spike.Granularity))
+		fmt.Fprintf(&b, `<text class="cc-axis cc-base-label" x="%.1f" y="%.1f">%s normal</text>`, chartW-chartRight+8, y+4, esc(money(base)))
 	}
 
 	// Spend: one point per period, at the period's middle.
@@ -129,11 +127,12 @@ func costChart(history []models.CostSnapshot, spike models.CostSnapshot, suspect
 		lastX, lastY = xAt(mid), yAt(p.AmountUSD)
 		coords[i] = fmt.Sprintf("%.1f,%.1f", lastX, lastY)
 	}
-	firstX, _, _ := strings.Cut(coords[0], ",")
 	bottom := chartTop + innerH
-	fmt.Fprintf(&b, `<polygon class="cc-area" points="%s,%.1f %s %.1f,%.1f"/>`, firstX, bottom, strings.Join(coords, " "), lastX, bottom)
-	fmt.Fprintf(&b, `<polyline class="cc-line" points="%s"/>`, strings.Join(coords, " "))
-	fmt.Fprintf(&b, `<circle class="cc-peak" cx="%.1f" cy="%.1f" r="4.5"/>`, lastX, lastY)
+	fmt.Fprintf(&b, `<polyline class="cc-line" points="%s"/>`, strings.Join(coords[:len(coords)-1], " "))
+	// The last step is the spike itself, drawn in the cost colour.
+	fmt.Fprintf(&b, `<polyline class="cc-rise" points="%s"/>`, strings.Join(coords[len(coords)-2:], " "))
+	fmt.Fprintf(&b, `<circle class="cc-peak" cx="%.1f" cy="%.1f" r="5"/>`, lastX, lastY)
+	fmt.Fprintf(&b, `<text class="cc-peak-label" x="%.1f" y="%.1f">%s</text>`, chartW-chartRight+8, lastY+5, esc(money(pts[len(pts)-1].AmountUSD)))
 
 	// Suspect deploys, worst first so the best one is drawn on top.
 	for i := len(suspects) - 1; i >= 0; i-- {
@@ -195,8 +194,8 @@ func beforeAfter(s models.CostSnapshot) template.HTML {
 // ---- spendChart: total spend per day on the home page ----
 
 const (
-	spendW    = 760.0
-	spendH    = 220.0
+	spendW    = 1100.0
+	spendH    = 230.0
 	spendLeft = 48.0
 	spendTop  = 10.0
 	spendBot  = 26.0
@@ -219,8 +218,8 @@ func spendChart(v *spendView) template.HTML {
 	}
 	maxV = niceMax(maxV*1.05, 3)
 	innerW, innerH := spendW-spendLeft, spendH-spendTop-spendBot
-	step := min(innerW/float64(slots), 40)
-	bar := min(step-2, 24)
+	step := min(innerW/float64(slots), 60)
+	bar := min(step-6, 36)
 	bottom := spendTop + innerH
 
 	var b strings.Builder
@@ -241,7 +240,7 @@ func spendChart(v *spendView) template.HTML {
 			tip += " · spike in " + strings.Join(d.Spikes, ", ")
 		}
 		hgt := max(innerH*d.USD/maxV, 0)
-		r := min(4, hgt, bar/2)
+		r := min(2, hgt, bar/2)
 		fmt.Fprintf(&b, `<g class="sc-day" data-tip="%s"><rect class="sc-hit" x="%.1f" y="%.1f" width="%.1f" height="%.1f"/>`+
 			`<path class="%s" d="M%.1f %.1fV%.1fq0 %.1f %.1f %.1fH%.1fq%.1f 0 %.1f %.1fV%.1fz"/></g>`,
 			esc(tip), spendLeft+step*slot, spendTop, step, innerH,
