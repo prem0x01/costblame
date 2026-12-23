@@ -536,6 +536,7 @@ notify:                         # every configured destination gets the alert
   slack:
     bot_token: "xoxb-..."
     channel: "C0EXAMPLE"
+    signing_secret: ""          # adds Confirm / Dismiss buttons; see Integrations
     min_confidence: 0.65
   webhook:                      # escape hatch for any other tool
     url: "https://example.com/hooks/costblame"
@@ -570,6 +571,7 @@ Any YAML key maps to `COSTBLAME_<SECTION>_<KEY>` (dots become underscores): `COS
 | `COSTBLAME_AUTH_BOOTSTRAP_TOKEN` | Fixed first-run setup token (generated and logged if unset) |
 | `COSTBLAME_SECRET_KEY` | Key (32 random bytes, base64) that encrypts secrets saved in the setup UI; a key file next to the database is used if unset |
 | `SLACK_BOT_TOKEN`, `SLACK_CHANNEL` | Enables Slack alerts |
+| `SLACK_SIGNING_SECRET` | Adds working Confirm / Dismiss buttons to Slack alerts |
 | `COSTBLAME_COST_POLL_INTERVAL` | How often to check the bill, e.g. `12h` (default `6h`) |
 
 Explicit config (YAML or `COSTBLAME_*`) always wins over conventional fallbacks.
@@ -708,7 +710,16 @@ Pin a provider explicitly with `llm.provider` and override the model with `llm.m
 
 ### Alerts: Slack / anything
 
-Slack uses a bot token + channel ID. For every other tool — incident management, ticketing, a custom dashboard — point `notify.webhook.url` at any HTTPS endpoint and you'll receive:
+Slack uses a bot token + channel ID.
+
+To confirm or rule out a suspect from the alert itself, Slack must be able to reach costblame over HTTPS:
+
+1. In your Slack app, open **Interactivity & Shortcuts**, turn it on, and set the Request URL to `https://your-host/webhooks/slack`
+2. Under **Basic Information**, copy the **Signing Secret** into the setup page, or set `SLACK_SIGNING_SECRET`
+
+Alerts have buttons only when the signing secret is set. Anyone in the channel can use them. The verdict is recorded as `name (Slack)` and written to the audit log, and a click never overturns a decision someone already made.
+
+For every other tool — incident management, ticketing, a custom dashboard — point `notify.webhook.url` at any HTTPS endpoint and you'll receive:
 
 ```json
 {
@@ -718,6 +729,7 @@ Slack uses a bot token + channel ID. For every other tool — incident managemen
   "amount_usd": 380.0,
   "pr_number": 847,
   "pr_author": "alice",
+  "change_url": "https://github.com/acme/api/pull/847",
   "confidence_score": 0.86,
   "narrative": "…",
   "detected_at": "2026-06-10T14:32:00Z"

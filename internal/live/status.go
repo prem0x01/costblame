@@ -42,6 +42,7 @@ type Status struct {
 	PollInterval    time.Duration // how often the bill is checked
 	Narrative       string        // "template" or the LLM provider
 	SlackConfigured bool
+	SlackButtons    bool                // alerts can be confirmed or dismissed in Slack
 	Problems        map[string]string   // section -> why it could not start
 	Unreadable      map[string][]string // section -> secrets that must be entered again
 }
@@ -96,7 +97,7 @@ func (m *Manager) Status(ctx context.Context) Status {
 	m.mu.Unlock()
 
 	m.stMu.RLock()
-	st := Status{Cost: m.cost, Narrative: m.narrative, SlackConfigured: m.slackOn,
+	st := Status{Cost: m.cost, Narrative: m.narrative, SlackConfigured: m.slackOn, SlackButtons: m.slackButtons,
 		Problems: m.problems, Unreadable: m.unreadable}
 	m.stMu.RUnlock()
 

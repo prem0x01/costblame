@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/prem0x01/costblame/internal/api"
+	"github.com/prem0x01/costblame/internal/api/handlers"
 	"github.com/prem0x01/costblame/internal/auth"
 	"github.com/prem0x01/costblame/internal/collect"
 	"github.com/prem0x01/costblame/internal/config"
@@ -76,6 +78,7 @@ func newSetupStack(t *testing.T, base *config.Config) *setupStack {
 	e := errors.New("get credentials: failed to refresh cached credentials, no EC2 IMDS role found")
 	costErr.Store(&e)
 	mgr.SetSlackTester(func(context.Context, config.SlackConfig) error { return nil })
+	mgr.SetSlackReviewer(handlers.SlackReviewer(store, svc))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	must(t, mgr.Start(ctx))
@@ -371,11 +374,12 @@ func TestSetup_SecretsAreNeverShownAgain(t *testing.T) {
 	s := newSetupStack(t, nil)
 	admin := s.setup()
 	const (
-		slackTok = "xoxb-SECRET-slack-token-0001"
-		llmKey   = "sk-SECRET-llm-key-0002"
-		ghTok    = "ghp_SECRETgithubtoken0003"
-		awsKey   = "AKIASECRETKEYID00004"
-		awsSec   = "SECRETAWSACCESSKEYVALUE0005xx"
+		slackTok  = "xoxb-SECRET-slack-token-0001"
+		slackSign = "feedfacefeedfacefeedfacefeedface"
+		llmKey    = "sk-SECRET-llm-key-0002"
+		ghTok     = "ghp_SECRETgithubtoken0003"
+		awsKey    = "AKIASECRETKEYID00004"
+		awsSec    = "SECRETAWSACCESSKEYVALUE0005xx"
 	)
 	post := func(path string, v url.Values) string {
 		resp, body := s.do(admin, "POST", path, v, nil)
@@ -388,13 +392,13 @@ func TestSetup_SecretsAreNeverShownAgain(t *testing.T) {
 		"access_key_id": {awsKey}, "secret_access_key": {awsSec}})
 	post("/admin/setup/deploys/github/connect", url.Values{})
 	post("/admin/setup/deploys/github/options", url.Values{"token": {ghTok}, "deploy_workflows": {"Deploy"}})
-	post("/admin/setup/slack", url.Values{"bot_token": {slackTok}, "channel": {"#costs"}})
+	post("/admin/setup/slack", url.Values{"bot_token": {slackTok}, "channel": {"#costs"}, "signing_secret": {slackSign}})
 	body := post("/admin/setup/llm", url.Values{"provider": {"ollama"}, "api_key": {llmKey}, "base_url": {llm.URL + "/v1"}, "model": {"m"}})
 	if !strings.Contains(body, "Cost for AWS Lambda rose after PR 1423.") {
 		t.Errorf("the sample narrative is not shown after saving the AI settings:\n%s", body)
 	}
 
-	secrets := []string{slackTok, llmKey, ghTok, awsKey, awsSec}
+	secrets := []string{slackTok, slackSign, llmKey, ghTok, awsKey, awsSec}
 	for _, p := range []string{"/setup/cost", "/setup/deploys", "/setup/deploys/github", "/setup/extras", "/setup/done", "/admin/audit", "/admin/users", "/"} {
 		_, page := s.do(admin, "GET", p, nil, nil)
 		for _, sec := range secrets {
@@ -421,6 +425,67 @@ func TestSetup_SecretsAreNeverShownAgain(t *testing.T) {
 	got, _ := s.set.Get(context.Background(), config.SecSlack)
 	if got.Values["bot_token"] != slackTok || got.Values["channel"] != "#renamed" {
 		t.Errorf("a blank secret box replaced the stored token: %v", got.Values)
+	}
+}
+
+// A click in Slack, through the real gate: it needs Slack's signature and
+// nothing else, names who clicked, and never overturns a decision.
+func TestSetup_SlackButtons(t *testing.T) {
+	s := newSetupStack(t, nil)
+	admin := s.setup()
+	s.seedEdge()
+	id := s.edge
+	const signing = "0123456789abcdef0123456789abcdef"
+	click := func(key, action, user string) int {
+		p := fmt.Sprintf(`{"type":"block_actions","user":{"id":"U0AAAAAA","name":%q},"actions":[{"type":"button","block_id":"blame_actions","action_id":%q,"value":%q}]}`, user, action, id)
+		body := url.Values{"payload": {p}}.Encode()
+		ts := fmt.Sprint(time.Now().Unix())
+		mac := hmac.New(sha256.New, []byte(key))
+		mac.Write([]byte("v0:" + ts + ":" + body))
+		req, _ := http.NewRequest("POST", s.srv.URL+"/webhooks/slack", strings.NewReader(body))
+		req.Header.Set("X-Slack-Request-Timestamp", ts)
+		req.Header.Set("X-Slack-Signature", "v0="+hex.EncodeToString(mac.Sum(nil)))
+		resp, err := http.DefaultClient.Do(req)
+		must(t, err)
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	edge := func() *models.BlameEdge {
+		e, err := s.store.BlameEdgeByID(context.Background(), id)
+		must(t, err)
+		return e
+	}
+
+	save := url.Values{"bot_token": {"xoxb-1"}, "channel": {"#costs"}}
+	s.do(admin, "POST", "/admin/setup/slack", save, nil)
+	if got := click(signing, "confirm_blame", "alice"); got != 404 {
+		t.Errorf("without a signing secret the endpoint answered %d, want 404", got)
+	}
+	save.Set("signing_secret", "short")
+	resp, _ := s.do(admin, "POST", "/admin/setup/slack", save, nil)
+	wantStatus(t, "bad signing secret", resp, 400)
+	save.Set("signing_secret", signing)
+	resp, body := s.do(admin, "POST", "/admin/setup/slack", save, nil)
+	wantStatus(t, "saving the signing secret", resp, 200)
+	if !strings.Contains(body, "/webhooks/slack") {
+		t.Error("the page does not show the Request URL")
+	}
+
+	if got := click("ffffffffffffffffffffffffffffffff", "confirm_blame", "mallory"); got != 401 || edge().Status != models.BlameStatusPending {
+		t.Errorf("a forged click answered %d and left the suspect %s", got, edge().Status)
+	}
+	if got := click(signing, "confirm_blame", "alice"); got != 200 {
+		t.Fatalf("a signed click answered %d", got)
+	}
+	if e := edge(); e.Status != models.BlameStatusConfirmed || e.ReviewedBy != "alice (Slack)" {
+		t.Errorf("after the click: %s by %q", e.Status, e.ReviewedBy)
+	}
+	click(signing, "dismiss_blame", "bob")
+	if e := edge(); e.Status != models.BlameStatusConfirmed || e.ReviewedBy != "alice (Slack)" {
+		t.Errorf("a late click overturned the decision: %s by %q", e.Status, e.ReviewedBy)
+	}
+	if _, log := s.do(admin, "GET", "/admin/audit", nil, nil); !strings.Contains(log, "alice (Slack)") || !strings.Contains(log, "U0AAAAAA") {
+		t.Error("the audit log does not name who clicked")
 	}
 }
 

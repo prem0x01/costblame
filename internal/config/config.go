@@ -73,7 +73,8 @@ var sectionKeys = map[string]struct {
 	SecArgoCD: {keys: []string{"sources.argocd.enabled", "sources.argocd.token"}, envs: []string{"ARGOCD_WEBHOOK_TOKEN"}},
 	SecLLM: {keys: []string{"llm.provider", "llm.api_key", "llm.model", "llm.base_url"},
 		envs: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OLLAMA_HOST"}},
-	SecSlack: {keys: []string{"notify.slack.bot_token", "notify.slack.channel", "notify.slack.min_confidence"}, envs: []string{"SLACK_BOT_TOKEN", "SLACK_CHANNEL"}},
+	SecSlack: {keys: []string{"notify.slack.bot_token", "notify.slack.channel", "notify.slack.min_confidence", "notify.slack.signing_secret"},
+		envs: []string{"SLACK_BOT_TOKEN", "SLACK_CHANNEL", "SLACK_SIGNING_SECRET"}},
 }
 
 // externalSections works out which sections the file or environment set.
@@ -260,6 +261,9 @@ type NotifyConfig struct {
 type SlackConfig struct {
 	BotToken string `mapstructure:"bot_token"`
 	Channel  string `mapstructure:"channel"`
+	// SigningSecret proves that a click on an alert's Confirm or Dismiss button
+	// came from Slack. Without it alerts have no buttons.
+	SigningSecret string `mapstructure:"signing_secret"`
 	// MinConfidence is the threshold above which alerts are sent.
 	MinConfidence float64 `mapstructure:"min_confidence"`
 }
@@ -351,6 +355,7 @@ func Load(cfgFile string) (*Config, error) {
 	v.SetDefault("llm.base_url", "")
 	v.SetDefault("notify.slack.bot_token", "")
 	v.SetDefault("notify.slack.channel", "")
+	v.SetDefault("notify.slack.signing_secret", "")
 	v.SetDefault("notify.slack.min_confidence", 0.65)
 	v.SetDefault("notify.webhook.url", "")
 	v.SetDefault("notify.webhook.min_confidence", 0.65)
@@ -416,6 +421,7 @@ func applyEnvFallbacks(cfg *Config) {
 	fallback(&cfg.Sources.ArgoCD.Token, "ARGOCD_WEBHOOK_TOKEN")
 	fallback(&cfg.Notify.Slack.BotToken, "SLACK_BOT_TOKEN")
 	fallback(&cfg.Notify.Slack.Channel, "SLACK_CHANNEL")
+	fallback(&cfg.Notify.Slack.SigningSecret, "SLACK_SIGNING_SECRET")
 	// LLM provider env vars (ANTHROPIC_API_KEY, OPENAI_API_KEY, OLLAMA_HOST, …)
 	// are resolved by the narrative generator builder, since which one applies
 	// depends on the selected/detected provider.

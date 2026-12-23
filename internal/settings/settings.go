@@ -31,7 +31,7 @@ var Schemas = map[string][]Field{
 	config.SecGitLab: {{Name: "webhook_secret", Secret: true, Reveal: true}, {Name: "token", Secret: true}, {Name: "base_url"}},
 	config.SecArgoCD: {{Name: "token", Secret: true, Reveal: true}},
 	config.SecLLM:    {{Name: "provider"}, {Name: "api_key", Secret: true}, {Name: "model"}, {Name: "base_url"}},
-	config.SecSlack:  {{Name: "bot_token", Secret: true}, {Name: "channel"}, {Name: "min_confidence"}},
+	config.SecSlack:  {{Name: "bot_token", Secret: true}, {Name: "signing_secret", Secret: true}, {Name: "channel"}, {Name: "min_confidence"}},
 }
 
 const maxValueLen = 4096
@@ -251,6 +251,7 @@ func (s *Service) Overlay(ctx context.Context, cfg *config.Config) (unreadable m
 		return nil, err
 	} else if ok {
 		cfg.Notify.Slack.BotToken, cfg.Notify.Slack.Channel = v["bot_token"], v["channel"]
+		cfg.Notify.Slack.SigningSecret = v["signing_secret"]
 		if f, err := strconv.ParseFloat(v["min_confidence"], 64); err == nil && f > 0 && f <= 1 {
 			cfg.Notify.Slack.MinConfidence = f
 		}

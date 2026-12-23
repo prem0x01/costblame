@@ -139,6 +139,9 @@ type simpleView struct {
 	Model      string
 	BaseURL    string
 	Problem    string
+	Buttons    bool   // Slack alerts can be answered in Slack
+	ClickURL   string // where Slack should send button clicks
+	URLWarning string // why Slack may not reach ClickURL
 }
 
 type setupData struct {
@@ -562,8 +565,13 @@ func (h *Handler) extrasData(r *http.Request) setupData {
 	d := h.setupBase(r, "extras")
 	ctx := r.Context()
 	sv, _ := h.settings.View(ctx, config.SecSlack)
+	base, warn, _ := publicURL(r)
+	if warn == "" && !strings.HasPrefix(base, "https://") {
+		warn = "Slack only sends clicks to an https:// address."
+	}
 	d.Slack = simpleView{Locked: h.setup.Locked(config.SecSlack), Configured: d.Live.SlackConfigured, View: sv,
-		Channel: sv.Values["channel"], Problem: d.Live.Problems[config.SecSlack]}
+		Channel: sv.Values["channel"], Problem: d.Live.Problems[config.SecSlack],
+		Buttons: d.Live.SlackButtons, ClickURL: base + "/webhooks/slack", URLWarning: warn}
 	lv, _ := h.settings.View(ctx, config.SecLLM)
 	d.LLM = simpleView{Locked: h.setup.Locked(config.SecLLM), Configured: d.Live.Narrative != "template", View: lv,
 		Provider: lv.Values["provider"], Model: lv.Values["model"], BaseURL: lv.Values["base_url"], Problem: d.Live.Problems[config.SecLLM]}
@@ -574,6 +582,8 @@ func (h *Handler) extrasData(r *http.Request) setupData {
 func (h *Handler) SetupExtras(w http.ResponseWriter, r *http.Request) {
 	h.render(w, http.StatusOK, "setup_extras.html", h.extrasData(r))
 }
+
+var signingSecretRE = regexp.MustCompile(`^[A-Za-z0-9]{16,128}$`)
 
 // SlackSave handles POST /admin/setup/slack: save, apply, send a test message.
 func (h *Handler) SlackSave(w http.ResponseWriter, r *http.Request) {
@@ -597,7 +607,13 @@ func (h *Handler) SlackSave(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "Enter the Slack bot token (it starts with xoxb-).")
 		return
 	}
-	if err := h.settings.Save(ctx, config.SecSlack, map[string]string{"bot_token": token, "channel": channel}, auth.FromContext(ctx).Actor().Name); err != nil {
+	signing := strings.TrimSpace(r.PostFormValue("signing_secret"))
+	if signing != "" && !signingSecretRE.MatchString(signing) {
+		fail(http.StatusBadRequest, "That doesn't look like a signing secret. Copy it from Basic Information in your Slack app.")
+		return
+	}
+	in := map[string]string{"bot_token": token, "channel": channel, "signing_secret": signing}
+	if err := h.settings.Save(ctx, config.SecSlack, in, auth.FromContext(ctx).Actor().Name); err != nil {
 		slog.Error("setup: saving slack", "err", err)
 		fail(http.StatusInternalServerError, "Something went wrong. Try again.")
 		return

@@ -29,6 +29,18 @@
       <label>Channel
         <input type="text" name="channel" value="{{.Slack.Channel}}" placeholder="#cloud-costs" autocomplete="off" required>
       </label>
+      <details class="more" {{if .Slack.Buttons}}open{{end}}><summary>Answer alerts from Slack <span class="hint">{{if .Slack.Buttons}}(on){{else}}(optional){{end}}</span></summary>
+        <p class="muted">Adds <strong>Confirm cause</strong> and <strong>Not this one</strong> buttons to each alert. Anyone in the channel can use them, and costblame records who did.</p>
+        <ol class="instructions">
+          <li>In your Slack app, open <strong>Interactivity &amp; Shortcuts</strong>, turn it on, and paste this Request URL:
+            {{template "copyrow" (dict "ID" "slack-url" "Text" .Slack.ClickURL "Label" "Request URL")}}
+            {{if .Slack.URLWarning}}<span class="hint">{{.Slack.URLWarning}}</span>{{end}}</li>
+          <li>Under <strong>Basic Information</strong>, copy the <strong>Signing Secret</strong> into the box below.</li>
+        </ol>
+        <label>Signing secret
+          <input type="password" name="signing_secret" autocomplete="new-password" placeholder="{{if .Slack.View.SecretSet.signing_secret}}Saved. Leave blank to keep it{{end}}">
+        </label>
+      </details>
       <button type="submit" class="btn-primary">Save &amp; send test message</button>
     </form>
     {{if .Slack.Configured}}<form method="post" action="/admin/setup/slack/disconnect" hx-boost="false"><button class="btn-link" type="submit">Turn off Slack</button></form>{{end}}

@@ -600,6 +600,8 @@ form:has(input[value=keys]:checked) :is(.when-server, .when-server-inline) { dis
 .fields dt { color: var(--muted); }
 .fields .copyrow { display: flex; }
 .fields .copyrow input { flex: 1; min-width: 0; }
+.instructions .copyrow { display: flex; margin-top: 8px; }
+.instructions .hint { display: block; margin-top: 6px; }
 .copyrow { display: inline-flex; gap: 8px; max-width: 100%; }
 .copyrow input { min-width: 220px; height: 32px; font: 13px var(--mono); background: var(--fill); border-color: transparent; }
 .code { position: relative; margin: 10px 0 12px; }

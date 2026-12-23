@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/prem0x01/costblame/internal/api"
+	"github.com/prem0x01/costblame/internal/api/handlers"
 	"github.com/prem0x01/costblame/internal/auth"
 	"github.com/prem0x01/costblame/internal/config"
 	"github.com/prem0x01/costblame/internal/correlate"
@@ -108,10 +109,20 @@ func serveCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("loading the settings encryption key: %w", err)
 			}
+			// User accounts: browsers sign in with a username and password and
+			// carry a session cookie; the API token above stays valid for /api only.
+			authSvc := auth.NewService(store, auth.Config{
+				SessionTTL:     cfg.Auth.SessionTTL,
+				IdleTimeout:    cfg.Auth.IdleTimeout,
+				BootstrapToken: cfg.Auth.BootstrapToken,
+			})
+
 			mgr, err := live.New(cfg, store, settings.NewService(store, box))
 			if err != nil {
 				return err
 			}
+
+			mgr.SetSlackReviewer(handlers.SlackReviewer(store, authSvc))
 
 			// The engine talks to the manager's handles, which follow settings
 			// changes without a restart.
@@ -141,13 +152,6 @@ func serveCmd() *cobra.Command {
 					"token", apiToken)
 			}
 
-			// User accounts: browsers sign in with a username and password and
-			// carry a session cookie; the API token above stays valid for /api only.
-			authSvc := auth.NewService(store, auth.Config{
-				SessionTTL:     cfg.Auth.SessionTTL,
-				IdleTimeout:    cfg.Auth.IdleTimeout,
-				BootstrapToken: cfg.Auth.BootstrapToken,
-			})
 			setupToken, err := authSvc.InitBootstrap(ctx)
 			if err != nil {
 				return fmt.Errorf("preparing first-run setup: %w", err)

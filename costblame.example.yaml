@@ -112,6 +112,7 @@ notify:
   slack:
     bot_token: ""         # xoxb-... — leave empty to disable
     channel: "C0EXAMPLE"  # channel ID, not name
+    signing_secret: ""    # adds Confirm / Dismiss buttons; point Slack's Request URL at /webhooks/slack
     min_confidence: 0.65
 
   # Generic outbound webhook — plug in any chat, incident, or automation tool.

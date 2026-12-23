@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/prem0x01/costblame/internal/auth"
+	slacknotify "github.com/prem0x01/costblame/internal/notify/slack"
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
@@ -52,18 +53,54 @@ func (h *BlameHandler) WithAuditor(a Auditor) *BlameHandler {
 // UI both use it so that attribution cannot differ between the two paths.
 func ReviewEdge(r *http.Request, store BlameStore, aud Auditor, id uuid.UUID, status models.BlameStatus) error {
 	identity := auth.FromContext(r.Context())
-	actor := identity.Actor() // zero Actor when there is no identity (single-token mode in tests)
-	if err := store.ReviewBlameEdge(r.Context(), id, status, actor.Name, time.Now()); err != nil {
+	if identity == nil {
+		aud = nil // single-token mode in tests: there is nobody to name
+	}
+	return review(r.Context(), store, aud, identity.Actor(), id, status, "", auth.ClientIP(r))
+}
+
+func review(ctx context.Context, store BlameStore, aud Auditor, actor auth.Actor, id uuid.UUID, status models.BlameStatus, detail, ip string) error {
+	if err := store.ReviewBlameEdge(ctx, id, status, actor.Name, time.Now()); err != nil {
 		return err
 	}
-	if aud != nil && identity != nil {
+	if aud != nil {
 		action := auth.ActionBlameConfirm
 		if status == models.BlameStatusDismissed {
 			action = auth.ActionBlameDismiss
 		}
-		aud.Audit(r.Context(), actor, action, id.String(), "", auth.ClientIP(r))
+		aud.Audit(ctx, actor, action, id.String(), detail, ip)
 	}
 	return nil
+}
+
+// SlackReviewer applies clicks on Slack alerts. Whoever can see the alert's
+// channel can decide, and is recorded as "name (Slack)", which no costblame
+// username can look like.
+func SlackReviewer(store BlameStore, aud Auditor) slacknotify.Reviewer {
+	return func(ctx context.Context, c slacknotify.Click) (slacknotify.Verdict, error) {
+		edge, err := store.BlameEdgeByID(ctx, c.EdgeID)
+		if err != nil {
+			return slacknotify.Verdict{}, err
+		}
+		if edge.Status == models.BlameStatusConfirmed || edge.Status == models.BlameStatusDismissed {
+			by := edge.ReviewedBy
+			if by == "" {
+				by = "someone else"
+			}
+			return slacknotify.Verdict{Status: edge.Status, By: by}, nil
+		}
+		name := c.User
+		if name == "" {
+			name = c.UserID
+		}
+		if r := []rune(name); len(r) > 64 {
+			name = string(r[:64])
+		}
+		if err := review(ctx, store, aud, auth.Actor{Name: name + " (Slack)"}, c.EdgeID, c.Status, "Slack user "+c.UserID, ""); err != nil {
+			return slacknotify.Verdict{}, err
+		}
+		return slacknotify.Verdict{Status: c.Status}, nil
+	}
 }
 
 // NewBlameHandler creates a BlameHandler.

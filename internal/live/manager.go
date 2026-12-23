@@ -17,6 +17,7 @@ import (
 	"github.com/prem0x01/costblame/internal/correlate"
 	"github.com/prem0x01/costblame/internal/narrative"
 	"github.com/prem0x01/costblame/internal/notify"
+	slacknotify "github.com/prem0x01/costblame/internal/notify/slack"
 	"github.com/prem0x01/costblame/internal/settings"
 	"github.com/prem0x01/costblame/pkg/models"
 )
@@ -59,16 +60,19 @@ type Manager struct {
 	// Replaceable for tests and for custom cost providers; see the Set* methods.
 	newCostSource func(context.Context, config.CostConfig) (collect.CostSource, error)
 	slackTest     func(context.Context, config.SlackConfig) error
+	slackReview   slacknotify.Reviewer
 	verifyEvery   time.Duration
 
-	stMu       sync.RWMutex
-	cost       CostStatus
-	narrative  string
-	slackOn    bool
-	costFails  int // failed checks in a row
-	problems   map[string]string
-	unreadable map[string][]string
-	lastVerify time.Time
+	stMu      sync.RWMutex
+	cost      CostStatus
+	narrative string
+	slackOn   bool
+	costFails int // failed checks in a row
+
+	slackButtons bool // alerts carry working Confirm and Dismiss buttons
+	problems     map[string]string
+	unreadable   map[string][]string
+	lastVerify   time.Time
 }
 
 // New builds a Manager. set may be nil, in which case only file and environment
@@ -97,6 +101,10 @@ func (m *Manager) SetCostSourceFactory(f func(context.Context, config.CostConfig
 
 // SetSlackTester replaces the Slack test call. Call it before Start.
 func (m *Manager) SetSlackTester(f func(context.Context, config.SlackConfig) error) { m.slackTest = f }
+
+// SetSlackReviewer sets what a click on an alert's button does. Call it before
+// Start; without it alerts have no working buttons and Slack gets a 404.
+func (m *Manager) SetSlackReviewer(f slacknotify.Reviewer) { m.slackReview = f }
 
 // Generator and Notifier return stable handles for the correlation engine; what
 // they delegate to changes on Reload.
@@ -154,9 +162,19 @@ func (m *Manager) reload(ctx context.Context, first bool) error {
 		m.stMu.Unlock()
 	}
 	if changed(func(c *config.Config) any { return c.Notify }) {
-		m.notif.set(buildNotifier(eff.Notify))
+		nc := eff.Notify
+		if m.slackReview == nil {
+			nc.Slack.SigningSecret = "" // nothing would answer a click
+		}
+		m.notif.set(buildNotifier(nc))
+		buttons := nc.Slack.BotToken != "" && nc.Slack.SigningSecret != ""
+		if s := nc.Slack; buttons {
+			m.setHook("slack", slacknotify.NewInteractions(s.SigningSecret, m.slackReview))
+		} else {
+			m.setHook("slack", nil)
+		}
 		m.stMu.Lock()
-		m.slackOn = eff.Notify.Slack.BotToken != ""
+		m.slackOn, m.slackButtons = eff.Notify.Slack.BotToken != "", buttons
 		m.stMu.Unlock()
 	}
 	m.applySources(eff, first)
@@ -219,8 +237,8 @@ func (m *Manager) setHook(name string, h http.Handler) {
 	m.hooks.Store(&next)
 }
 
-// Webhooks is the handler for POST /webhooks/{source}. A source that is not
-// connected answers 404.
+// Webhooks is the handler for POST /webhooks/{source}, which includes "slack"
+// for button clicks. A source that is not connected answers 404.
 func (m *Manager) Webhooks() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h, ok := (*m.hooks.Load())[r.PathValue("source")]

@@ -16,15 +16,19 @@ type Notifier struct {
 	client   *slackapi.Client
 	channel  string
 	minScore float64
+	buttons  bool
 }
 
 // New creates a Slack Notifier.
 // minScore is the confidence threshold below which alerts are suppressed.
-func New(botToken, channel string, minScore float64) *Notifier {
+// buttons adds Confirm and Dismiss, which only work when Slack can reach the
+// Interactions endpoint.
+func New(botToken, channel string, minScore float64, buttons bool) *Notifier {
 	return &Notifier{
 		client:   slackapi.New(botToken),
 		channel:  channel,
 		minScore: minScore,
+		buttons:  buttons,
 	}
 }
 
@@ -73,17 +77,20 @@ func (n *Notifier) Send(ctx context.Context, graph models.BlameGraph) error {
 		slackapi.NewTextBlockObject("mrkdwn", "*Deployment*\n"+deployInfo, false, false),
 	}, nil)
 
-	divider := slackapi.NewDividerBlock()
-
-	actions := slackapi.NewActionBlock("blame_actions",
-		slackapi.NewButtonBlockElement("confirm_blame", top.ID.String(),
-			slackapi.NewTextBlockObject("plain_text", "Confirm", false, false)),
-		slackapi.NewButtonBlockElement("dismiss_blame", top.ID.String(),
-			slackapi.NewTextBlockObject("plain_text", "Dismiss", false, false)),
-	)
+	blocks := []slackapi.Block{header, body, fields}
+	if n.buttons {
+		blocks = append(blocks, slackapi.NewDividerBlock(), slackapi.NewActionBlock(actionsBlock,
+			slackapi.NewButtonBlockElement(actionConfirm, top.ID.String(),
+				slackapi.NewTextBlockObject("plain_text", "Confirm cause", false, false)).WithStyle(slackapi.StylePrimary),
+			slackapi.NewButtonBlockElement(actionDismiss, top.ID.String(),
+				slackapi.NewTextBlockObject("plain_text", "Not this one", false, false)),
+		))
+	}
 
 	_, _, err := n.client.PostMessageContext(ctx, n.channel,
-		slackapi.MsgOptionBlocks(header, body, fields, divider, actions),
+		// Slack shows this text in notifications, where blocks do not appear.
+		slackapi.MsgOptionText(fmt.Sprintf("Cost spike: %s (+%.1f%%)", escape(anomaly.Service), anomaly.DeltaPct), false),
+		slackapi.MsgOptionBlocks(blocks...),
 	)
 	if err != nil {
 		return fmt.Errorf("slack: posting message: %w", err)

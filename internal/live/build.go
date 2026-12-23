@@ -30,7 +30,7 @@ import (
 func buildNotifier(cfg config.NotifyConfig) notify.Notifier {
 	var notifiers []notify.Notifier
 	if cfg.Slack.BotToken != "" {
-		notifiers = append(notifiers, slacknotify.New(cfg.Slack.BotToken, cfg.Slack.Channel, cfg.Slack.MinConfidence))
+		notifiers = append(notifiers, slacknotify.New(cfg.Slack.BotToken, cfg.Slack.Channel, cfg.Slack.MinConfidence, cfg.Slack.SigningSecret != ""))
 	}
 	if cfg.Webhook.URL != "" {
 		notifiers = append(notifiers, webhooknotify.New(cfg.Webhook.URL, cfg.Webhook.MinConfidence))
@@ -235,7 +235,7 @@ func firstNonEmpty(values ...string) string {
 var errNoSlack = errors.New("slack is not set up")
 
 func testSlack(ctx context.Context, cfg config.SlackConfig) error {
-	return slacknotify.New(cfg.BotToken, cfg.Channel, cfg.MinConfidence).Test(ctx)
+	return slacknotify.New(cfg.BotToken, cfg.Channel, cfg.MinConfidence, false).Test(ctx)
 }
 
 // FriendlySlackError turns Slack's error codes into an instruction.
