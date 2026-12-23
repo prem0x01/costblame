@@ -65,6 +65,7 @@ type Manager struct {
 	cost       CostStatus
 	narrative  string
 	slackOn    bool
+	costFails  int // failed checks in a row
 	problems   map[string]string
 	unreadable map[string][]string
 	lastVerify time.Time
@@ -333,7 +334,7 @@ func (m *Manager) applyCost(eff *config.Config, first bool) error {
 	m.poll, m.costSrc = nil, nil
 
 	m.stMu.Lock()
-	m.cost = CostStatus{Provider: eff.Cost.Provider}
+	m.cost, m.costFails = CostStatus{Provider: eff.Cost.Provider}, 0
 	m.stMu.Unlock()
 
 	src, err := m.newCostSource(m.ctx, eff.Cost)
@@ -370,6 +371,7 @@ func buildCostSource(ctx context.Context, cfg config.CostConfig) (collect.CostSo
 			},
 			cfg.AWS.TagKeys,
 			aws.WithStaticCredentials(cfg.AWS.AccessKeyID, cfg.AWS.SecretAccessKey),
+			aws.WithoutChargeTypes(cfg.AWS.ExcludeChargeTypes),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("aws cost source: %w", err)
@@ -380,23 +382,55 @@ func buildCostSource(ctx context.Context, cfg config.CostConfig) (collect.CostSo
 	}
 }
 
+const (
+	defaultPollEvery = 6 * time.Hour
+	// firstRetry is the wait after a failed check; it doubles with each further
+	// failure, up to the normal interval. One hiccup must not cost hours of data.
+	firstRetry = 5 * time.Minute
+)
+
 func (m *Manager) pollCosts(ctx context.Context, src collect.CostSource, interval time.Duration, collectNow bool) {
 	if interval <= 0 {
-		interval = 15 * time.Minute
+		interval = defaultPollEvery
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	if collectNow {
-		_ = m.collectCost(ctx, src)
+	var wait time.Duration
+	if !collectNow { // just set up: the setup page is checking right now
+		wait = min(interval, firstRetry)
 	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-time.After(wait):
+		}
+		// A person may have pressed "Check again" while this waited.
+		if wait = m.untilNextCheck(interval); wait <= 0 {
 			_ = m.collectCost(ctx, src)
+			wait = m.untilNextCheck(interval)
 		}
 	}
+}
+
+// untilNextCheck is how long the poller should wait, counting from the last
+// check by anyone.
+func (m *Manager) untilNextCheck(interval time.Duration) time.Duration {
+	m.stMu.RLock()
+	defer m.stMu.RUnlock()
+	if m.cost.LastAttempt.IsZero() {
+		return 0
+	}
+	return time.Until(m.cost.LastAttempt.Add(nextDelay(interval, m.costFails)))
+}
+
+func nextDelay(interval time.Duration, fails int) time.Duration {
+	d := firstRetry
+	for i := 1; i < fails && d < interval; i++ {
+		d *= 2
+	}
+	if fails == 0 {
+		return interval
+	}
+	return min(d, interval)
 }
 
 // collectCost fetches the most recent complete UTC day and records the outcome.
@@ -433,9 +467,11 @@ func (m *Manager) collectCost(ctx context.Context, src collect.CostSource) error
 			slog.Error("cost collection failed", "err", err)
 			m.cost.LastError = FriendlyCostError(err)
 		}
+		m.costFails++
 		return err
 	}
 	slog.Info("cost snapshots collected", "count", len(snaps))
+	m.costFails = 0
 	m.cost.LastError = ""
 	m.cost.LastSuccess = m.cost.LastAttempt
 	m.cost.Snapshots = len(snaps)

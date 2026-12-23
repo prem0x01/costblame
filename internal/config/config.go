@@ -159,8 +159,14 @@ type CostConfig struct {
 
 // AWSCostConfig holds settings specific to the AWS Cost Explorer adapter.
 type AWSCostConfig struct {
-	Region      string `mapstructure:"region"`
-	Granularity string `mapstructure:"granularity"` // "DAILY" or "HOURLY"
+	Region string `mapstructure:"region"`
+	// Granularity may only be DAILY. It is still read so that HOURLY, which older
+	// versions documented, is refused with an explanation instead of ignored.
+	Granularity string `mapstructure:"granularity"`
+	// ExcludeChargeTypes lists Cost Explorer charge types (RECORD_TYPE) left out
+	// of every figure. The default is the ones no deploy causes. An empty list
+	// counts everything. YAML, or a comma-separated environment variable.
+	ExcludeChargeTypes []string `mapstructure:"exclude_charge_types"`
 	// TagKeys maps the roles the scorer understands (team, env) to the cost
 	// allocation tag keys used in your AWS account, e.g. {team: Team, env:
 	// Environment}. When set, each anomalous service is annotated with the tag
@@ -301,6 +307,10 @@ type PathPatternEntry struct {
 	Service string `mapstructure:"service"`
 }
 
+// defaultExcludedCharges are the charge types no deploy causes. They land on one
+// day of the month, or are negative, and would distort what is normal.
+var defaultExcludedCharges = []string{"Tax", "Support", "Credit", "Refund", "Upfront", "RIFee", "Recurring reservation fee", "SavingsPlanUpfrontFee"}
+
 // Load reads configuration from environment variables and an optional config file.
 // Environment variables are mapped as COSTBLAME_<SECTION>_<KEY> (e.g. COSTBLAME_COST_PROVIDER,
 // COSTBLAME_LLM_API_KEY, COSTBLAME_SOURCES_GITHUB_WEBHOOK_SECRET).
@@ -317,7 +327,7 @@ func Load(cfgFile string) (*Config, error) {
 	v.SetDefault("database.driver", "sqlite")
 	v.SetDefault("database.dsn", "costblame.db")
 	v.SetDefault("cost.provider", "aws")
-	v.SetDefault("cost.poll_interval", "15m")
+	v.SetDefault("cost.poll_interval", "6h") // each check is a billed request, for data AWS updates a few times a day
 	v.SetDefault("cost.lookback_days", 30)
 	v.SetDefault("cost.anomaly_min_delta_pct", 20.0)
 	v.SetDefault("cost.zscore_threshold", 3.5)
@@ -326,6 +336,7 @@ func Load(cfgFile string) (*Config, error) {
 	v.SetDefault("cost.sigma_floor_usd", 1.0)
 	v.SetDefault("cost.aws.region", "us-east-1")
 	v.SetDefault("cost.aws.granularity", "DAILY")
+	v.SetDefault("cost.aws.exclude_charge_types", defaultExcludedCharges)
 	v.SetDefault("sources.github.webhook_secret", "")
 	v.SetDefault("sources.github.token", "")
 	v.SetDefault("sources.github.deploy_workflows", []string{})

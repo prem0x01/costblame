@@ -93,7 +93,7 @@ func (s *setupStack) fail(msg string) {
 }
 
 func (s *setupStack) saveAWS(admin *http.Client) (*http.Response, string) {
-	return s.do(admin, "POST", "/admin/setup/cost", url.Values{"mode": {"server"}, "region": {"eu-west-1"}, "granularity": {"DAILY"}}, nil)
+	return s.do(admin, "POST", "/admin/setup/cost", url.Values{"mode": {"server"}, "region": {"eu-west-1"}}, nil)
 }
 
 // post sends a raw, unauthenticated-by-cookie webhook request.
@@ -263,10 +263,9 @@ func TestSetup_ValidationRejectsBadInputAndSavesNothing(t *testing.T) {
 	s := newSetupStack(t, nil)
 	admin := s.setup()
 	for name, form := range map[string]url.Values{
-		"region":   {"mode": {"server"}, "region": {"mars-1"}, "granularity": {"DAILY"}},
-		"gran":     {"mode": {"server"}, "region": {"us-east-1"}, "granularity": {"WEEKLY"}},
-		"no keys":  {"mode": {"keys"}, "region": {"us-east-1"}, "granularity": {"DAILY"}},
-		"bad keys": {"mode": {"keys"}, "region": {"us-east-1"}, "granularity": {"DAILY"}, "access_key_id": {"x"}, "secret_access_key": {"y"}},
+		"region":   {"mode": {"server"}, "region": {"mars-1"}},
+		"no keys":  {"mode": {"keys"}, "region": {"us-east-1"}},
+		"bad keys": {"mode": {"keys"}, "region": {"us-east-1"}, "access_key_id": {"x"}, "secret_access_key": {"y"}},
 	} {
 		resp, body := s.do(admin, "POST", "/admin/setup/cost", form, nil)
 		if resp.StatusCode != 400 || !strings.Contains(body, "form-error") {
@@ -385,7 +384,7 @@ func TestSetup_SecretsAreNeverShownAgain(t *testing.T) {
 		}
 		return body
 	}
-	post("/admin/setup/cost", url.Values{"mode": {"keys"}, "region": {"us-east-1"}, "granularity": {"DAILY"},
+	post("/admin/setup/cost", url.Values{"mode": {"keys"}, "region": {"us-east-1"},
 		"access_key_id": {awsKey}, "secret_access_key": {awsSec}})
 	post("/admin/setup/deploys/github/connect", url.Values{})
 	post("/admin/setup/deploys/github/options", url.Values{"token": {ghTok}, "deploy_workflows": {"Deploy"}})

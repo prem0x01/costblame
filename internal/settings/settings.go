@@ -25,7 +25,7 @@ type Field struct {
 
 // Schemas lists the fields of every section the setup UI manages.
 var Schemas = map[string][]Field{
-	config.SecAWS: {{Name: "region"}, {Name: "granularity"}, {Name: "access_key_id", Secret: true},
+	config.SecAWS: {{Name: "region"}, {Name: "access_key_id", Secret: true},
 		{Name: "secret_access_key", Secret: true}},
 	config.SecGitHub: {{Name: "webhook_secret", Secret: true, Reveal: true}, {Name: "token", Secret: true}, {Name: "deploy_workflows"}},
 	config.SecGitLab: {{Name: "webhook_secret", Secret: true, Reveal: true}, {Name: "token", Secret: true}, {Name: "base_url"}},
@@ -222,7 +222,6 @@ func (s *Service) Overlay(ctx context.Context, cfg *config.Config) (unreadable m
 	} else if ok {
 		cfg.Cost.Provider = "aws"
 		setIf(&cfg.Cost.AWS.Region, v["region"])
-		setIf(&cfg.Cost.AWS.Granularity, v["granularity"])
 		cfg.Cost.AWS.AccessKeyID, cfg.Cost.AWS.SecretAccessKey = v["access_key_id"], v["secret_access_key"]
 	}
 	if v, ok, err := get(config.SecGitHub); err != nil {

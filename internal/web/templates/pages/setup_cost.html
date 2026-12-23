@@ -100,20 +100,17 @@
     <div class="task-body">
       <h3>Test it</h3>
       <p>Cost Explorer must be turned on for the account. If you've never opened it, visit <a class="plain" href="https://console.aws.amazon.com/cost-management/home#/cost-explorer" target="_blank" rel="noopener noreferrer">Cost Explorer</a> once; AWS can take up to 24 hours to prepare the data.</p>
-      <details class="more"><summary>Region and data detail</summary>
-        <div class="row2 stack">
+      <details class="more"><summary>Region</summary>
+        <div class="stack">
           <label>Region
             <input type="text" name="region" value="{{.AWS.Region}}" list="aws-regions" autocomplete="off" spellcheck="false" required>
             <datalist id="aws-regions"><option>us-east-1</option><option>us-east-2</option><option>us-west-2</option><option>eu-west-1</option><option>eu-central-1</option><option>ap-south-1</option><option>ap-southeast-1</option></datalist>
             <span class="hint">us-east-1 suits almost everyone. Costs cover all regions either way.</span>
           </label>
-          <label>Data
-            <select name="granularity"><option value="DAILY" {{if eq .AWS.Granularity "DAILY"}}selected{{end}}>Daily (recommended)</option><option value="HOURLY" {{if eq .AWS.Granularity "HOURLY"}}selected{{end}}>Hourly (extra AWS charges)</option></select>
-          </label>
         </div>
       </details>
       <button type="submit" class="btn btn-solid">Save &amp; test connection</button>
-      <p class="hint">AWS charges about $0.01 per Cost Explorer request, and each check makes at least three.{{if .Live.PollInterval}} After setup costblame checks every {{until .Live.PollInterval}}; raise <code>cost.poll_interval</code> in the config file to check less often.{{end}}</p>
+      <p class="hint">AWS charges about $0.01 per Cost Explorer request, and a check usually makes one.{{if .Live.PollInterval}} costblame checks every {{until .Live.PollInterval}}, because AWS updates the bill up to three times a day.{{end}}</p>
     </div>
   </section>
 </form>

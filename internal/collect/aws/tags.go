@@ -20,7 +20,7 @@ import (
 // The scorer's tag factor compares an anomaly's `team` and `env` with the
 // deploy's repository and environment, but Cost Explorer rows carry no tags
 // unless asked. Splitting every service by tag would put one service into many
-// snapshots (colliding snapshot IDs, the same trap as HOURLY) and give each
+// snapshots (colliding snapshot IDs) and give each
 // team's slice a smaller, noisier baseline than the service as a whole, which
 // changes detection sensitivity. So detection stays per service, and tags only
 // annotate anomalies: for each anomalous service, the tag value whose spend
@@ -181,6 +181,7 @@ func (s *CESource) fetchTagCosts(ctx context.Context, from, to time.Time, tagKey
 			End:   aws.String(to.Format("2006-01-02")),
 		},
 		Granularity: cetypes.GranularityDaily,
+		Filter:      s.usageFilter(),
 		GroupBy: []cetypes.GroupDefinition{
 			{Type: cetypes.GroupDefinitionTypeDimension, Key: aws.String("SERVICE")},
 			{Type: cetypes.GroupDefinitionTypeTag, Key: aws.String(tagKey)},

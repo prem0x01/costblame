@@ -96,15 +96,14 @@ type stepNav struct {
 }
 
 type awsView struct {
-	Locked      bool
-	View        settings.View
-	Saved       bool // someone has chosen a way in; before that, a failure is no one's mistake
-	UseKeys     bool // an access key is stored
-	PreferKeys  bool // preselect the access key option
-	Region      string
-	Granularity string
-	Status      live.CostStatus
-	Problem     string
+	Locked     bool
+	View       settings.View
+	Saved      bool // someone has chosen a way in; before that, a failure is no one's mistake
+	UseKeys    bool // an access key is stored
+	PreferKeys bool // preselect the access key option
+	Region     string
+	Status     live.CostStatus
+	Problem    string
 }
 
 type sourceCard struct {
@@ -232,8 +231,8 @@ func (h *Handler) awsView(ctx context.Context, d setupData) awsView {
 	v, _ := h.settings.View(ctx, config.SecAWS)
 	a := awsView{
 		Locked: h.setup.Locked(config.SecAWS), View: v, Status: d.Live.Cost,
-		Region: firstNonEmptyStr(v.Values["region"], "us-east-1"), Granularity: firstNonEmptyStr(v.Values["granularity"], "DAILY"),
-		Saved: v.Values["region"] != "", UseKeys: v.SecretSet["access_key_id"], Problem: d.Live.Problems[config.SecAWS],
+		Region: firstNonEmptyStr(v.Values["region"], "us-east-1"),
+		Saved:  v.Values["region"] != "", UseKeys: v.SecretSet["access_key_id"], Problem: d.Live.Problems[config.SecAWS],
 	}
 	a.PreferKeys = a.UseKeys || !a.Saved && a.Status.LastError != ""
 	return a
@@ -279,16 +278,11 @@ func (h *Handler) CostSave(w http.ResponseWriter, r *http.Request) {
 		h.render(w, http.StatusBadRequest, "setup_cost.html", d)
 	}
 	region := strings.TrimSpace(r.PostFormValue("region"))
-	gran := r.PostFormValue("granularity")
 	if !regionRE.MatchString(region) {
 		fail("That doesn't look like an AWS region. Use a name like us-east-1.")
 		return
 	}
-	if gran != "DAILY" && gran != "HOURLY" {
-		fail("Choose daily or hourly data.")
-		return
-	}
-	in := map[string]string{"region": region, "granularity": gran}
+	in := map[string]string{"region": region}
 
 	ctx := r.Context()
 	if r.PostFormValue("mode") == "keys" {

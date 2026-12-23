@@ -124,7 +124,7 @@ The whole system is one process. Data flows top to bottom: the outside world fee
        any provider with a          GitHub · GitLab · ArgoCD   chat · webhooks
      cost API (AWS built-in)         anything that can POST    API · terminal
                 │                               │        (6) alerts & ▲
-                │ (1) pull · every 15m          │ (2) push    answers │
+                │ (1) pull · every 6h           │ (2) push    answers │
                 ▼                               ▼                     │
 ╔══════════════════════════════════════════════════════════════════════════════╗
 ║ COSTBLAME · one process · one binary · your infrastructure          ▲        ║
@@ -180,7 +180,7 @@ The whole system is one process. Data flows top to bottom: the outside world fee
 
 ### ❶ The cost collector — *pull*
 
-A `collect.CostSource` adapter polls your billing API on `cost.poll_interval` (default 15m). For every service it sees, it maintains a rolling 30-day baseline of daily spend (days with no billing count as zero). The baseline uses the **median and the median absolute deviation (MAD)** rather than the mean and standard deviation: a past spike does not inflate it and hide the next one, and a perfectly flat history still has a usable spread (a floor derived from `anomaly_min_delta_pct` and `zscore_threshold`, so a flat series is flagged as soon as it rises by the minimum delta, and at least `sigma_floor_usd`), so $5/day jumping to $500 is caught, and so is a steady $1,000/day service rising 25%. A reading is flagged as an anomaly only when **both** conditions hold: the robust z-score exceeds `zscore_threshold` (default 3.5, the conventional cut-off for MAD scores) *and* the relative increase beats `anomaly_min_delta_pct` (default 20%). The double condition matters — the z-score catches statistically unusual jumps, while the minimum delta filters out "statistically unusual but who cares" noise on near-zero services. Services with fewer than `min_history_days` days of spend (default 7) are still *learning* and are never flagged; services that bill on fewer than half of the days are compared against their own billed days, so a normal run is not a spike. Set `same_weekday_baseline: true` to compare each day only with the same weekday, which suppresses weekly patterns such as a Saturday batch job. Anomalies land in the store as `CostSnapshot` rows with `is_anomaly = true`.
+A `collect.CostSource` adapter polls your billing API on `cost.poll_interval` (default 6h; after a failed check it retries within minutes). Tax, support, credits, refunds and one-off reservation fees are left out, because no deploy causes them and they land on one day of the month. For every service it sees, it maintains a rolling 30-day baseline of daily spend (days with no billing count as zero). The baseline uses the **median and the median absolute deviation (MAD)** rather than the mean and standard deviation: a past spike does not inflate it and hide the next one, and a perfectly flat history still has a usable spread (a floor derived from `anomaly_min_delta_pct` and `zscore_threshold`, so a flat series is flagged as soon as it rises by the minimum delta, and at least `sigma_floor_usd`), so $5/day jumping to $500 is caught, and so is a steady $1,000/day service rising 25%. A reading is flagged as an anomaly only when **both** conditions hold: the robust z-score exceeds `zscore_threshold` (default 3.5, the conventional cut-off for MAD scores) *and* the relative increase beats `anomaly_min_delta_pct` (default 20%). The double condition matters — the z-score catches statistically unusual jumps, while the minimum delta filters out "statistically unusual but who cares" noise on near-zero services. Services with fewer than `min_history_days` days of spend (default 7) are still *learning* and are never flagged; services that bill on fewer than half of the days are compared against their own billed days, so a normal run is not a spike. Set `same_weekday_baseline: true` to compare each day only with the same weekday, which suppresses weekly patterns such as a Saturday batch job. Anomalies land in the store as `CostSnapshot` rows with `is_anomaly = true`.
 
 ### ❷ The deploy receivers — *push*
 
@@ -487,7 +487,7 @@ Everything lives in `costblame.yaml` **or** environment variables — env wins, 
 ```yaml
 cost:
   provider: aws                 # billing adapter — implement collect.CostSource to add more
-  poll_interval: 15m
+  poll_interval: 6h             # each check is a billed request; AWS updates the data up to three times a day
   lookback_days: 30             # baseline window (days)
   zscore_threshold: 3.5         # robust (median/MAD) z-score that counts as a spike
   min_history_days: 7           # days with spend needed before a service can be flagged
@@ -496,7 +496,9 @@ cost:
   anomaly_min_delta_pct: 20.0   # ignore spikes smaller than this
   aws:                          # settings for the selected provider
     region: us-east-1
-    granularity: DAILY          # DAILY or HOURLY
+    # Charge types (Cost Explorer RECORD_TYPE) left out of every figure. These are
+    # the defaults; [] counts everything.
+    exclude_charge_types: [Tax, Support, Credit, Refund, Upfront, RIFee, "Recurring reservation fee", SavingsPlanUpfrontFee]
 
 server:
   api_token: ""                 # machine token for scripts calling /api; blank = generated at startup (see logs)
@@ -568,6 +570,7 @@ Any YAML key maps to `COSTBLAME_<SECTION>_<KEY>` (dots become underscores): `COS
 | `COSTBLAME_AUTH_BOOTSTRAP_TOKEN` | Fixed first-run setup token (generated and logged if unset) |
 | `COSTBLAME_SECRET_KEY` | Key (32 random bytes, base64) that encrypts secrets saved in the setup UI; a key file next to the database is used if unset |
 | `SLACK_BOT_TOKEN`, `SLACK_CHANNEL` | Enables Slack alerts |
+| `COSTBLAME_COST_POLL_INTERVAL` | How often to check the bill, e.g. `12h` (default `6h`) |
 
 Explicit config (YAML or `COSTBLAME_*`) always wins over conventional fallbacks.
 
@@ -651,6 +654,12 @@ Minimum IAM policy:
 ```
 
 Credentials come from the standard SDK chain (env vars, shared config, IAM role / instance profile — prefer roles in production).
+
+**What it costs.** AWS charges about $0.01 per Cost Explorer request. A check normally makes one request, so the default of every 6 hours is about $1.20 a month. Each `tag_keys` role adds a request per check while an anomaly exists. Each restart and each **Check again** in the UI is also a check.
+
+**What is left out.** Tax, support, credits, refunds, and upfront and monthly reservation fees are excluded, so totals are lower than your invoice. Change the list with `cost.aws.exclude_charge_types`. The names are Cost Explorer `RECORD_TYPE` values; list the ones in your account with `aws ce get-dimension-values --dimension RECORD_TYPE --time-period Start=2026-01-01,End=2026-02-01`. If AWS refuses the filter, costblame logs a warning and counts every charge.
+
+Only daily data is supported. `granularity: HOURLY`, which earlier versions accepted, is now refused with an error.
 
 ### Deploy events: GitHub Actions
 
@@ -764,7 +773,7 @@ Dismiss it — one API call or one keypress in the TUI. Every blame shows its fo
 No — those are just the adapters that ship today. Deploy sources already cover GitHub Actions, GitLab CI, and ArgoCD; narratives cover Anthropic, OpenAI, Ollama, and any OpenAI-compatible endpoint; alerts cover Slack and any webhook. Billing currently ships with AWS, and the `CostSource` interface is ready for more clouds.
 
 **What does it cost to run?**
-A single small Go process and a SQLite file — it runs comfortably on the tiniest VM you have. If you enable a hosted LLM, you pay for 2–3 sentences per high-confidence anomaly; with templates or a local model, narrative cost is zero.
+A single small Go process and a SQLite file — it runs comfortably on the tiniest VM you have. If you enable a hosted LLM, you pay for 2–3 sentences per high-confidence anomaly; with templates or a local model, narrative cost is zero. AWS charges for reading your bill through its API: about $1.20 a month at the default interval ([details](#billing-aws-cost-explorer)).
 
 **Is it a SaaS? Is there a paid tier?**
 No and no. MIT-licensed, self-hosted, yours.
