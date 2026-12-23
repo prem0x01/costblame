@@ -59,6 +59,8 @@ const (
 	SecArgoCD = "argocd"
 	SecLLM    = "llm"
 	SecSlack  = "slack"
+	SecEmail  = "email"
+	SecAlerts = "alerts" // which alerts to send
 )
 
 // sectionKeys lists, per section, the config keys and the conventional
@@ -75,6 +77,9 @@ var sectionKeys = map[string]struct {
 		envs: []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OLLAMA_HOST"}},
 	SecSlack: {keys: []string{"notify.slack.bot_token", "notify.slack.channel", "notify.slack.min_confidence", "notify.slack.signing_secret"},
 		envs: []string{"SLACK_BOT_TOKEN", "SLACK_CHANNEL", "SLACK_SIGNING_SECRET"}},
+	SecEmail: {keys: []string{"notify.email.host", "notify.email.port", "notify.email.security", "notify.email.username",
+		"notify.email.password", "notify.email.from", "notify.email.to"}},
+	SecAlerts: {keys: []string{"notify.rules.unexplained", "notify.rules.min_extra_usd", "notify.rules.spike_over", "notify.rules.check_failed"}},
 }
 
 // externalSections works out which sections the file or environment set.
@@ -111,6 +116,9 @@ type ServerConfig struct {
 	// Secure. Leave it off for plain-HTTP use (localhost): browsers will not
 	// send a Secure cookie back over HTTP, so login would silently loop.
 	SecureCookies bool `mapstructure:"secure_cookies"`
+	// PublicURL is where people open costblame, for links in alerts. It is never
+	// taken from a request, whose Host header anyone can choose.
+	PublicURL string `mapstructure:"public_url"`
 }
 
 // AuthConfig tunes user accounts and sessions for the web UI.
@@ -255,8 +263,37 @@ type LLMConfig struct {
 // implementing notify.Notifier.
 type NotifyConfig struct {
 	Slack   SlackConfig         `mapstructure:"slack"`
+	Email   EmailConfig         `mapstructure:"email"`
 	Webhook WebhookNotifyConfig `mapstructure:"webhook"`
+	Rules   AlertRules          `mapstructure:"rules"`
 }
+
+// AlertRules choose what is alerted besides "this deploy probably caused it".
+type AlertRules struct {
+	// Unexplained alerts on spikes no deploy explains, from MinExtraUSD a day.
+	Unexplained bool    `mapstructure:"unexplained"`
+	MinExtraUSD float64 `mapstructure:"min_extra_usd"`
+	// SpikeOver follows up when a spike that was alerted has ended.
+	SpikeOver bool `mapstructure:"spike_over"`
+	// CheckFailed warns when the bill can no longer be read.
+	CheckFailed bool `mapstructure:"check_failed"`
+}
+
+// EmailConfig sends alerts through an SMTP server.
+type EmailConfig struct {
+	Host string `mapstructure:"host"`
+	Port int    `mapstructure:"port"`
+	// Security is auto (TLS on port 465, STARTTLS otherwise), tls, starttls or
+	// none.
+	Security string   `mapstructure:"security"`
+	Username string   `mapstructure:"username"`
+	Password string   `mapstructure:"password"`
+	From     string   `mapstructure:"from"`
+	To       []string `mapstructure:"to"`
+}
+
+// Enabled reports whether email alerts are set up.
+func (c EmailConfig) Enabled() bool { return c.Host != "" && len(c.To) > 0 }
 
 type SlackConfig struct {
 	BotToken string `mapstructure:"bot_token"`
@@ -357,6 +394,18 @@ func Load(cfgFile string) (*Config, error) {
 	v.SetDefault("notify.slack.channel", "")
 	v.SetDefault("notify.slack.signing_secret", "")
 	v.SetDefault("notify.slack.min_confidence", 0.65)
+	v.SetDefault("notify.email.host", "")
+	v.SetDefault("notify.email.port", 587)
+	v.SetDefault("notify.email.security", "auto")
+	v.SetDefault("notify.email.username", "")
+	v.SetDefault("notify.email.password", "")
+	v.SetDefault("notify.email.from", "")
+	v.SetDefault("notify.email.to", []string{})
+	v.SetDefault("notify.rules.unexplained", true)
+	v.SetDefault("notify.rules.min_extra_usd", 25.0)
+	v.SetDefault("notify.rules.spike_over", true)
+	v.SetDefault("notify.rules.check_failed", true)
+	v.SetDefault("server.public_url", "")
 	v.SetDefault("notify.webhook.url", "")
 	v.SetDefault("notify.webhook.min_confidence", 0.65)
 	v.SetDefault("correlation.interval", "1m")

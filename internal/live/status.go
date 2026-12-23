@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prem0x01/costblame/internal/alert"
 	"github.com/prem0x01/costblame/internal/config"
 	"github.com/prem0x01/costblame/internal/correlate"
 	"github.com/prem0x01/costblame/pkg/models"
@@ -42,7 +43,11 @@ type Status struct {
 	PollInterval    time.Duration // how often the bill is checked
 	Narrative       string        // "template" or the LLM provider
 	SlackConfigured bool
-	SlackButtons    bool                // alerts can be confirmed or dismissed in Slack
+	SlackButtons    bool // alerts can be confirmed or dismissed in Slack
+	EmailConfigured bool
+	AlertRules      alert.Rules
+	WebhookSet      bool
+	PublicURL       string              // address used for links in alerts
 	Problems        map[string]string   // section -> why it could not start
 	Unreadable      map[string][]string // section -> secrets that must be entered again
 }
@@ -53,6 +58,9 @@ func (m *Manager) CostStatus() CostStatus {
 	defer m.stMu.RUnlock()
 	return m.cost
 }
+
+// AlertsOn is true when alerts have somewhere to go.
+func (s Status) AlertsOn() bool { return s.SlackConfigured || s.EmailConfigured || s.WebhookSet }
 
 // AnySourceConnected is true when at least one deploy source has received a
 // verified delivery.
@@ -98,11 +106,12 @@ func (m *Manager) Status(ctx context.Context) Status {
 
 	m.stMu.RLock()
 	st := Status{Cost: m.cost, Narrative: m.narrative, SlackConfigured: m.slackOn, SlackButtons: m.slackButtons,
+		EmailConfigured: m.emailOn, AlertRules: m.rules, WebhookSet: m.webhookOn,
 		Problems: m.problems, Unreadable: m.unreadable}
 	m.stMu.RUnlock()
 
 	if cur != nil {
-		st.PollInterval = cur.Cost.PollInterval
+		st.PollInterval, st.PublicURL = cur.Cost.PollInterval, cur.Server.PublicURL
 	}
 	enabled := (*m.hooks.Load())
 	for _, name := range SourceNames {
@@ -141,7 +150,7 @@ func FriendlyCostError(err error) string {
 	}
 	switch {
 	case has("failed to refresh cached credentials", "NoCredentialProviders", "no EC2 IMDS role", "context deadline exceeded", "get credentials"):
-		return "costblame can't find AWS credentials on this server. Enter an access key below, or run costblame with an AWS role."
+		return "costblame can't find AWS credentials on this server. Enter an access key, or run costblame with an AWS role."
 	case has("InvalidClientTokenId", "SignatureDoesNotMatch", "UnrecognizedClientException"):
 		return "AWS rejected this access key. Check that the key ID and secret are correct and the key is active."
 	case has("ExpiredToken"):
@@ -193,6 +202,19 @@ func (m *Manager) TestSlack(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	return m.slackTest(ctx, cur.Notify.Slack)
+}
+
+// TestEmail sends a test message with the configured mail server.
+func (m *Manager) TestEmail(ctx context.Context) error {
+	m.mu.Lock()
+	cur := m.cur
+	m.mu.Unlock()
+	if cur == nil || !cur.Notify.Email.Enabled() {
+		return errNoEmail
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	return m.emailTest(ctx, cur.Notify.Email)
 }
 
 // sourceHints explain, in plain language, when a connected source cannot yet

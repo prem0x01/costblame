@@ -23,6 +23,7 @@ type Store interface {
 	SpendSince(ctx context.Context, from time.Time) ([]models.ServiceDay, error)
 	RecentDeploys(ctx context.Context, limit int) ([]models.DeployEvent, error)
 	DeployCount(ctx context.Context) (int, error)
+	RecentAlerts(ctx context.Context, limit int) ([]models.AlertRecord, error)
 }
 
 // Handler serves the costblame HTML UI.

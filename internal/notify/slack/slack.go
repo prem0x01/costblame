@@ -8,10 +8,11 @@ import (
 
 	slackapi "github.com/slack-go/slack"
 
+	"github.com/prem0x01/costblame/internal/notify"
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
-// Notifier posts blame graph alerts to a Slack channel using the Slack Web API.
+// Notifier posts alerts to a Slack channel using the Slack Web API.
 type Notifier struct {
 	client   *slackapi.Client
 	channel  string
@@ -20,7 +21,7 @@ type Notifier struct {
 }
 
 // New creates a Slack Notifier.
-// minScore is the confidence threshold below which alerts are suppressed.
+// minScore is the confidence below which a likely cause is not announced.
 // buttons adds Confirm and Dismiss, which only work when Slack can reach the
 // Interactions endpoint.
 func New(botToken, channel string, minScore float64, buttons bool) *Notifier {
@@ -32,21 +33,58 @@ func New(botToken, channel string, minScore float64, buttons bool) *Notifier {
 	}
 }
 
-// Send posts a formatted blame alert. It is a no-op when the top blame confidence
-// is below the configured minimum or when the graph has no edges.
-func (n *Notifier) Send(ctx context.Context, graph models.BlameGraph) error {
-	if graph.TopBlame == nil || graph.TopBlame.ConfidenceScore < n.minScore {
-		return nil
-	}
+// Name implements notify.Notifier.
+func (n *Notifier) Name() string { return "slack" }
 
-	top := graph.TopBlame
-	anomaly := graph.Anomaly
-	deploy := top.DeployEvent
+// Send posts one alert to the channel.
+func (n *Notifier) Send(ctx context.Context, a models.Alert) error {
+	title, blocks := messageBlocks(notify.Describe(a))
+	if a.Kind == models.AlertCause && a.Edge != nil && a.Spike != nil {
+		if a.Edge.ConfidenceScore < n.minScore {
+			return notify.ErrSkipped
+		}
+		title, blocks = n.causeBlocks(a)
+	}
+	if _, _, err := n.client.PostMessageContext(ctx, n.channel,
+		// Slack shows this text in notifications, where blocks do not appear.
+		slackapi.MsgOptionText(title, false),
+		slackapi.MsgOptionBlocks(blocks...),
+	); err != nil {
+		return fmt.Errorf("slack: posting message: %w", err)
+	}
+	return nil
+}
+
+// messageBlocks lays out any alert that has no layout of its own.
+func messageBlocks(m notify.Message) (string, []slackapi.Block) {
+	section := func(text string) slackapi.Block {
+		return slackapi.NewSectionBlock(slackapi.NewTextBlockObject("mrkdwn", text, false, false), nil, nil)
+	}
+	title := escape(m.Title)
+	blocks := []slackapi.Block{section("*" + title + "*\n" + escape(m.Text))}
+	var fields []*slackapi.TextBlockObject
+	for _, f := range m.Facts {
+		fields = append(fields, slackapi.NewTextBlockObject("mrkdwn", "*"+f.Label+"*\n"+escape(f.Value), false, false))
+	}
+	if len(fields) > 0 {
+		blocks = append(blocks, slackapi.NewSectionBlock(nil, fields, nil))
+	}
+	if m.URL != "" {
+		blocks = append(blocks, section(appLink(m.URL)))
+	}
+	return title, blocks
+}
+
+func appLink(u string) string { return "<" + escape(u) + "|Open in costblame>" }
+
+// causeBlocks lays out a spike with its likely cause, and the review buttons.
+func (n *Notifier) causeBlocks(a models.Alert) (string, []slackapi.Block) {
+	top, anomaly, deploy := a.Edge, a.Spike, a.Edge.DeployEvent
 
 	header := slackapi.NewSectionBlock(
 		slackapi.NewTextBlockObject("mrkdwn",
 			fmt.Sprintf(":rotating_light: *Cost spike detected: %s* (+%.1f%%)",
-				anomaly.Service, anomaly.DeltaPct), false, false),
+				escape(anomaly.Service), anomaly.DeltaPct), false, false),
 		nil, nil,
 	)
 
@@ -65,11 +103,11 @@ func (n *Notifier) Send(ctx context.Context, graph models.BlameGraph) error {
 
 	var deployInfo string
 	if deploy != nil {
-		deployInfo = deployText(deploy, top.ConfidenceScore)
+		deployInfo = deployText(deploy, a.ChangeURL, top.ConfidenceScore)
 	}
 
 	fields := slackapi.NewSectionBlock(nil, []*slackapi.TextBlockObject{
-		slackapi.NewTextBlockObject("mrkdwn", "*Service*\n"+anomaly.Service, false, false),
+		slackapi.NewTextBlockObject("mrkdwn", "*Service*\n"+escape(anomaly.Service), false, false),
 		slackapi.NewTextBlockObject("mrkdwn",
 			fmt.Sprintf("*Amount*\n$%.2f (was $%.2f)", anomaly.AmountUSD, anomaly.PrevAmountUSD),
 			false, false),
@@ -78,6 +116,9 @@ func (n *Notifier) Send(ctx context.Context, graph models.BlameGraph) error {
 	}, nil)
 
 	blocks := []slackapi.Block{header, body, fields}
+	if a.URL != "" {
+		blocks = append(blocks, slackapi.NewSectionBlock(slackapi.NewTextBlockObject("mrkdwn", appLink(a.URL), false, false), nil, nil))
+	}
 	if n.buttons {
 		blocks = append(blocks, slackapi.NewDividerBlock(), slackapi.NewActionBlock(actionsBlock,
 			slackapi.NewButtonBlockElement(actionConfirm, top.ID.String(),
@@ -87,26 +128,17 @@ func (n *Notifier) Send(ctx context.Context, graph models.BlameGraph) error {
 		))
 	}
 
-	_, _, err := n.client.PostMessageContext(ctx, n.channel,
-		// Slack shows this text in notifications, where blocks do not appear.
-		slackapi.MsgOptionText(fmt.Sprintf("Cost spike: %s (+%.1f%%)", escape(anomaly.Service), anomaly.DeltaPct), false),
-		slackapi.MsgOptionBlocks(blocks...),
-	)
-	if err != nil {
-		return fmt.Errorf("slack: posting message: %w", err)
-	}
-
-	return nil
+	return fmt.Sprintf("Cost spike: %s (+%.1f%%)", escape(anomaly.Service), anomaly.DeltaPct), blocks
 }
 
 // deployText names the suspected change and links to it when its page is known.
-func deployText(d *models.DeployEvent, score float64) string {
+func deployText(d *models.DeployEvent, changeURL string, score float64) string {
 	ref := fmt.Sprintf("PR #%d", d.PRNumber)
 	if d.PRNumber <= 0 {
 		ref = "Commit " + escape(d.CommitSHA[:min(7, len(d.CommitSHA))])
 	}
-	if u := d.ChangeURL(); u != "" {
-		ref = "<" + escape(u) + "|" + ref + ">"
+	if changeURL != "" {
+		ref = "<" + escape(changeURL) + "|" + ref + ">"
 	}
 	out := "*" + ref + "*"
 	if d.PRTitle != "" {

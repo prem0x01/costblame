@@ -657,9 +657,21 @@ details.source[open] > summary::after { content: "Hide"; }
 
 .stack { display: flex; flex-direction: column; gap: 16px; }
 .stack.narrow { max-width: 380px; }
+details.source > .stack + form { margin-top: 14px; }
 .stack > button { align-self: flex-start; }
 .auth-card .stack > button { align-self: stretch; }
 .stack label:not(.radio) { display: flex; flex-direction: column; gap: 5px; font-weight: 500; }
+.stack label.check:not(.radio) { flex-direction: row; align-items: flex-start; gap: 10px; cursor: pointer; }
+.check input { margin: 4px 0 0; width: 16px; height: 16px; flex: none; accent-color: var(--action); }
+.check .hint { display: block; }
+.stack .indent { margin: -6px 0 0 26px; }
+.stack:has([name=unexplained]:not(:checked)) .indent { opacity: .45; }
+.host-port { display: grid; grid-template-columns: minmax(0, 1fr) 92px; gap: 12px; }
+.alert-log { list-style: none; margin: 0; padding: 0; }
+.alert-log li { padding: 12px 0; border-top: 1px solid var(--line); }
+.alert-log li > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+.alert-log time { flex: none; font-size: 13px; }
+.alert-log p { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 4px 0 0; overflow-wrap: anywhere; }
 input[type=text], input[type=password], input:not([type]), select { height: 42px; padding: 0 13px; font: 430 15px var(--sans); color: inherit; background: var(--raise); transition: border-color .15s, box-shadow .2s; border: 1px solid var(--line-2); border-radius: var(--r); width: 100%; }
 input:focus, select:focus { outline: none; border-color: var(--action); box-shadow: 0 0 0 3px var(--action-soft); }
 input::placeholder { color: var(--muted); opacity: 0.8; }

@@ -63,7 +63,7 @@ Cloud bills spike. Everyone has seen it: serverless invocations explode overnigh
 | **Detection** | Someone notices the bill — days later | Anomaly flagged on the next poll, minutes after billing data lands |
 | **Investigation** | 30–90 min of cross-referencing deploy logs, Git history, billing dashboards | Automatic — scored candidates ranked by evidence |
 | **The answer** | "Probably something we shipped last week?" | *"PR #847 by @alice, 6h before the spike, confidence 0.86"* |
-| **The follow-up** | A meeting | A Slack message with a suggested fix, and a one-click confirm/dismiss |
+| **The follow-up** | A meeting | An email or Slack message with a suggested fix, and a one-click confirm/dismiss |
 | **Next time** | Start from scratch | Confirmed blames sharpen future scoring |
 
 That investigation tax is paid on *every single spike*. `costblame` pays it once — in code.
@@ -92,7 +92,7 @@ Six steps, fully automatic:
 | 💸 Billing source | `collect.CostSource` | AWS Cost Explorer | Any cloud or FinOps platform with a cost API |
 | 🚀 Deploy events | `collect.DeploySource` | GitHub Actions · GitLab CI · ArgoCD | Any CI/CD that can send a webhook |
 | 🧠 Narratives | `correlate.NarrativeGenerator` | Anthropic · OpenAI · Ollama (local) · any OpenAI-compatible endpoint · template fallback | Any LLM provider — or none |
-| 📣 Alerts | `notify.Notifier` | Slack · generic outbound webhook | Anything that accepts an HTTP POST |
+| 📣 Alerts | `notify.Notifier` | Email (SMTP) · Slack · generic outbound webhook | Anything that accepts an HTTP POST |
 
 The correlation engine — the part that actually answers *"who did this?"* — depends only on these interfaces. It doesn't know or care which cloud, which CI, or which model you use.
 
@@ -207,7 +207,9 @@ The engine is built to be re-run safely. An edge is identified by its `(anomaly,
 
 For high-confidence edges only, the engine asks the `NarrativeGenerator` for a 2–3 sentence explanation written for a human at 9am: what spiked, by how much, which deploy is implicated, and what to consider doing. The generator is whichever LLM adapter you configured — Anthropic, OpenAI, a local Ollama model, any OpenAI-compatible endpoint — or the built-in template that needs no network calls at all. The result is sent through every configured `notify.Notifier` in turn; a failing notifier is logged and never stops the others. The alert links to the suspected pull request or commit: Slack links its name, and the webhook sends it as `change_url` (empty when costblame has no page to point at).
 
-Alerts are delivered through an outbox: an edge is only marked as alerted after a notifier accepts it. If delivery fails (Slack is down, the webhook times out), the alert stays queued and is retried every cycle for up to 48 hours instead of being lost, and an anomaly processed twice after a crash does not send twice. Delivery is therefore **at-least-once**: when one of several notifiers fails, the alert is retried and the ones that already succeeded may receive it again.
+Alerts are delivered through an outbox that tracks each destination separately. If one is down it is retried with growing waits (from a minute up to an hour) for 48 hours, without holding up the others or making them repeat. A deploy is named once per spike, however many days the spike lasts. Delivery is at-least-once: a crash between sending and recording can repeat an alert.
+
+Three more alerts don't depend on a deploy: a spike with no clear cause, a spike that has ended (with its total cost, and whether spend really came back down), and costblame being unable to read the bill. See [Alerts](#alerts-email-slack-anything).
 
 ### ❻ The feedback loop
 
@@ -428,7 +430,7 @@ You do not need to write a config file to get started. Start costblame and open 
 1. **Create the first administrator.** Open the link that `costblame serve` prints in its log. It carries a one-time setup token and fills it in for you (see [Authentication](#authentication)).
 2. **Connect your cloud bill.** The page walks through creating a read-only AWS key, with commands to copy, or through using the server's own AWS access (an IAM role or `AWS_*` variables). **Save & test connection** reads the bill and shows what it found, or says in plain words what is wrong. The last 30 days appear on Home straight away. Each check makes at least three Cost Explorer requests, which AWS bills at about $0.01 each; raise `cost.poll_interval` (default `15m`) to check less often.
 3. **Connect where you deploy.** Pick GitHub Actions, GitLab CI or ArgoCD and follow the steps on its page: costblame creates the webhook secret and shows the exact values to paste. The page updates by itself when the first event arrives, and only then does the step count as done: a source is *connected* once a delivery that passed its signature or token check has been received.
-4. **Optional:** Slack alerts (with a test message) and an AI provider (with a sample explanation).
+4. **Optional:** email or Slack alerts (with a test message) and an AI provider (with a sample explanation).
 
 Until steps 2 and 3 are complete, Home shows them as a checklist with the next one highlighted. Everything takes effect immediately; there is no restart.
 
@@ -502,6 +504,7 @@ cost:
 
 server:
   api_token: ""                 # machine token for scripts calling /api; blank = generated at startup (see logs)
+  public_url: ""                # e.g. https://costblame.example.com, for links in alerts
   secure_cookies: false         # set true behind an HTTPS proxy so the session cookie is marked Secure
 
 auth:                           # browser sign-in (see Authentication)
@@ -538,6 +541,19 @@ notify:                         # every configured destination gets the alert
     channel: "C0EXAMPLE"
     signing_secret: ""          # adds Confirm / Dismiss buttons; see Integrations
     min_confidence: 0.65
+  email:                        # any SMTP server
+    host: "smtp.example.com"
+    port: 587
+    security: auto              # auto (TLS on 465, STARTTLS otherwise), tls, starttls or none
+    username: ""                # blank = no sign-in
+    password: ""
+    from: "costblame@example.com"
+    to: ["team@example.com"]
+  rules:                        # what to alert on besides "this deploy probably did it"
+    unexplained: true           # spikes no deploy explains...
+    min_extra_usd: 25           # ...costing at least this much more than a usual day
+    spike_over: true
+    check_failed: true          # the bill can't be read
   webhook:                      # escape hatch for any other tool
     url: "https://example.com/hooks/costblame"
     min_confidence: 0.65
@@ -572,6 +588,8 @@ Any YAML key maps to `COSTBLAME_<SECTION>_<KEY>` (dots become underscores): `COS
 | `COSTBLAME_SECRET_KEY` | Key (32 random bytes, base64) that encrypts secrets saved in the setup UI; a key file next to the database is used if unset |
 | `SLACK_BOT_TOKEN`, `SLACK_CHANNEL` | Enables Slack alerts |
 | `SLACK_SIGNING_SECRET` | Adds working Confirm / Dismiss buttons to Slack alerts |
+| `COSTBLAME_NOTIFY_EMAIL_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `_FROM`, `_TO` | Enables email alerts; `_TO` is comma-separated |
+| `COSTBLAME_SERVER_PUBLIC_URL` | Address people use to open costblame, for links in alerts |
 | `COSTBLAME_COST_POLL_INTERVAL` | How often to check the bill, e.g. `12h` (default `6h`) |
 
 Explicit config (YAML or `COSTBLAME_*`) always wins over conventional fallbacks.
@@ -708,7 +726,23 @@ Leave `llm.provider` empty and costblame auto-detects from your environment:
 
 Pin a provider explicitly with `llm.provider` and override the model with `llm.model` (or `COSTBLAME_LLM_MODEL`).
 
-### Alerts: Slack / anything
+### Alerts: email, Slack, anything
+
+| Alert | `event` | Sent when |
+|---|---|---|
+| Likely cause | `cost_spike` | A service spiked and a deploy that touched it scores 65% or more |
+| No clear cause | `cost_spike_unexplained` | A spike costs at least `min_extra_usd` more than a usual day and nothing explains it 30 minutes after it was found |
+| It's over | `cost_spike_over` | Two days have passed without the spike. `settled` means the cost stayed up and became the new normal |
+| Bill can't be read | `cost_check_failed` | Checks that used to work have failed for 30 minutes |
+| Bill can be read again | `cost_check_restored` | A check works after that |
+
+**Alerts & AI** in the UI lists recent alerts and whether each destination got them.
+
+#### Email
+
+Any SMTP server works; the setup page has a test button. Connections are encrypted: TLS on port 465, STARTTLS on every other port. If the server doesn't offer encryption, costblame refuses to send unless you set `security: none`, which is meant for a relay on your own network. Gmail needs an [app password](https://support.google.com/accounts/answer/185833), and Amazon SES needs its own SMTP credentials, not your AWS keys.
+
+#### Slack
 
 Slack uses a bot token + channel ID.
 
@@ -719,10 +753,14 @@ To confirm or rule out a suspect from the alert itself, Slack must be able to re
 
 Alerts have buttons only when the signing secret is set. Anyone in the channel can use them. The verdict is recorded as `name (Slack)` and written to the audit log, and a click never overturns a decision someone already made.
 
-For every other tool — incident management, ticketing, a custom dashboard — point `notify.webhook.url` at any HTTPS endpoint and you'll receive:
+#### Everything else
+
+For every other tool — incident management, ticketing, a custom dashboard — point `notify.webhook.url` at any HTTPS endpoint and you'll receive every alert as JSON. Check `event`, since only `cost_spike` has a deploy:
 
 ```json
 {
+  "event": "cost_spike",
+  "title": "Cost spike: AWS Lambda (+145%)",
   "edge_id": "…",
   "service": "…",
   "delta_pct": 145.0,
@@ -732,9 +770,12 @@ For every other tool — incident management, ticketing, a custom dashboard — 
   "change_url": "https://github.com/acme/api/pull/847",
   "confidence_score": 0.86,
   "narrative": "…",
-  "detected_at": "2026-06-10T14:32:00Z"
+  "detected_at": "2026-06-10T14:32:00Z",
+  "url": "https://costblame.example.com/anomalies/…"
 }
 ```
+
+Other events use `normal_usd`, `extra_usd`, `days`, `settled` and `reason` where they apply; `title` and `narrative` are always in plain words.
 
 ---
 
@@ -762,7 +803,8 @@ type NarrativeGenerator interface {
 
 // An alert destination — anything that can receive a message.
 type Notifier interface {
-    Send(ctx context.Context, graph models.BlameGraph) error
+    Name() string // stable: identifies the destination in the delivery log
+    Send(ctx context.Context, a models.Alert) error // notify.Describe(a) words it for you
 }
 ```
 
@@ -804,7 +846,8 @@ No and no. MIT-licensed, self-hosted, yours.
 - **`internal/store/sqlite`** — embedded storage, WAL mode. Three tables: `cost_snapshots`, `deploy_events`, `blame_edges`.
 - **`internal/api`** — stdlib HTTP server (Go 1.22 pattern routing).
 - **`internal/tui`** — interactive terminal UI: blame timeline with drill-down.
-- **`internal/notify`** — the `Notifier` interface with fan-out, plus Slack and generic webhook adapters.
+- **`internal/notify`** — the `Notifier` interface and the wording of alerts, plus email, Slack and generic webhook adapters.
+- **`internal/alert`** — decides which alerts to raise, and delivers each one to every destination with retries.
 
 ---
 

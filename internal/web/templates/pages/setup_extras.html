@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="page-head">
   <h1>Alerts &amp; AI</h1>
-  <p class="page-subtitle">Both are optional. costblame works without them.</p>
+  <p class="page-subtitle">All optional. Without alerts, everything still shows up on Home.</p>
 </div>
 
 <section class="step-card">
@@ -9,10 +9,56 @@
   {{if .TestOK}}<div class="form-ok" role="status">{{.TestOK}}</div>{{end}}
   {{if .Error}}<div class="form-error" role="alert">{{.Error}}</div>{{end}}
 
-  <details class="source" open>
+  <details class="source" {{if or (eq .Open "email") (and (not .Open) (or .Email.Configured (not .Live.AlertsOn)))}}open{{end}}>
+    <summary><span class="source-title">Email alerts</span>
+      {{if .Email.Configured}}<span class="pill pill-done">On</span>{{else}}<span class="pill pill-neutral">Off</span>{{end}}</summary>
+    <p class="muted">Works with any mail server: Gmail, Microsoft 365, Amazon SES, or your own.</p>
+    {{if .Email.Problem}}<p class="warn-ink">Email alerts are off: {{.Email.Problem}}</p>{{end}}
+    {{if .Email.Locked}}<p class="muted">Set by your config file or environment.</p>
+    {{else if .CanEdit}}
+    <details class="more"><summary>What do I enter for my provider?</summary>
+      <dl class="terms wide">
+        <dt>Gmail</dt><dd><code>smtp.gmail.com</code>, port 587, your full address, and an <strong>app password</strong>. Your normal password won't work. App passwords need 2-Step Verification.</dd>
+        <dt>Microsoft 365</dt><dd><code>smtp.office365.com</code>, port 587, and your full address. An administrator may have to allow <strong>Authenticated SMTP</strong> for the mailbox.</dd>
+        <dt>Amazon SES</dt><dd><code>email-smtp.us-east-1.amazonaws.com</code> (use your region), port 587, and the <strong>SMTP credentials</strong> from the SES console. These are not your AWS access keys.</dd>
+      </dl>
+    </details>
+    <form method="post" action="/admin/setup/email" class="stack narrow" hx-boost="false" data-busy="Sending test email… (up to 20 seconds)">
+      <div class="host-port">
+        <label>Mail server
+          <input type="text" name="host" value="{{.Email.Host}}" placeholder="smtp.gmail.com" autocomplete="off" spellcheck="false" required>
+        </label>
+        <label>Port
+          <input type="text" name="port" value="{{.Email.Port}}" inputmode="numeric" autocomplete="off" required>
+        </label>
+      </div>
+      <label>Username
+        <input type="text" name="username" value="{{.Email.Username}}" autocomplete="off" spellcheck="false">
+        <span class="hint">Leave empty if the server needs no sign-in.</span>
+      </label>
+      <label>Password
+        <input type="password" name="password" autocomplete="new-password" placeholder="{{if .Email.PasswordSet}}Saved. Leave blank to keep it{{end}}">
+      </label>
+      <label>Send from
+        <input type="text" name="from" value="{{.Email.From}}" placeholder="costblame@example.com" inputmode="email" autocomplete="off" spellcheck="false">
+        <span class="hint">Empty means the username.</span>
+      </label>
+      <label>Send to
+        <input type="text" name="to" value="{{.Email.To}}" placeholder="team@example.com, me@example.com" inputmode="email" autocomplete="off" spellcheck="false" required>
+        <span class="hint">Separate several addresses with commas.</span>
+      </label>
+      <label class="check"><input type="checkbox" name="no_tls" {{if .Email.NoTLS}}checked{{end}}>
+        <span>No encryption<span class="hint">Only for a mail relay on your own network.</span></span></label>
+      <button type="submit" class="btn-primary">Save &amp; send test email</button>
+    </form>
+    {{if .Email.Configured}}<form method="post" action="/admin/setup/email/disconnect" hx-boost="false"><button class="btn-link" type="submit">Turn off email</button></form>{{end}}
+    {{else}}<p class="muted">Ask an administrator to set this up.</p>{{end}}
+  </details>
+
+  <details class="source" {{if or (eq .Open "slack") (and (not .Open) .Slack.Configured)}}open{{end}}>
     <summary><span class="source-title">Slack alerts</span>
       {{if .Slack.Configured}}<span class="pill pill-done">On</span>{{else}}<span class="pill pill-neutral">Off</span>{{end}}</summary>
-    <p class="muted">Get a message in a channel when costblame is confident which deploy caused a spike. Without Slack, everything still shows up on Home.</p>
+    <p class="muted">Get alerts as messages in a channel.</p>
     {{if .Slack.Locked}}<p class="muted">Set by your config file or environment.</p>
     {{else if .CanEdit}}
     <details class="more"><summary>How do I get a bot token?</summary>
@@ -47,7 +93,30 @@
     {{else}}<p class="muted">Ask an administrator to set this up.</p>{{end}}
   </details>
 
-  <details class="source" {{if or .Preview .LLM.Configured}}open{{end}}>
+  <details class="source" {{if or (eq .Open "rules") (and (not .Open) .Live.AlertsOn)}}open{{end}}>
+    <summary><span class="source-title">What to alert on</span></summary>
+    <p class="muted">You always get an alert when costblame is confident which deploy caused a spike. These are the others.</p>
+    {{if .Rules.Locked}}<p class="muted">Set by your config file or environment.</p>
+    {{else if .CanEdit}}
+    <form method="post" action="/admin/setup/alerts" class="stack narrow" hx-boost="false">
+      <label class="check"><input type="checkbox" name="unexplained" {{if .Rules.Unexplained}}checked{{end}}>
+        <span>Spikes with no clear cause<span class="hint">More traffic, a change made by hand, or a stolen access key won't show up as a deploy.</span></span></label>
+      <label class="indent">Only if it costs at least this much extra a day, in dollars
+        <input type="text" name="min_extra_usd" value="{{.Rules.MinExtra}}" inputmode="decimal" autocomplete="off" required>
+      </label>
+      <label class="check"><input type="checkbox" name="spike_over" {{if .Rules.Over}}checked{{end}}>
+        <span>When a spike ends<span class="hint">Says what it cost in total, and whether spend really came back down.</span></span></label>
+      <label class="check"><input type="checkbox" name="check_failed" {{if .Rules.CheckFailed}}checked{{end}}>
+        <span>When costblame can't read your bill<span class="hint">For example, because the AWS key expired.</span></span></label>
+      {{if not .Rules.URLLocked}}<label>Address of costblame <span class="hint">(optional; for links in alerts)</span>
+        <input type="text" name="public_url" value="{{.Rules.PublicURL}}" placeholder="https://costblame.example.com" inputmode="url" autocomplete="off" spellcheck="false">
+      </label>{{end}}
+      <button type="submit" class="btn-primary">Save</button>
+    </form>
+    {{else}}<p class="muted">Ask an administrator to change this.</p>{{end}}
+  </details>
+
+  <details class="source" {{if or .Preview (eq .Open "llm") (and (not .Open) .LLM.Configured)}}open{{end}}>
     <summary><span class="source-title">AI-written explanations</span>
       {{if .LLM.Configured}}<span class="pill pill-done">{{.Live.Narrative}}</span>{{else}}<span class="pill pill-neutral">Plain templates</span>{{end}}</summary>
     <p class="muted">Without this, each spike is explained with a fixed sentence. With an AI provider it reads like a short note from a colleague.</p>
@@ -77,6 +146,19 @@
     {{if .LLM.Configured}}<form method="post" action="/admin/setup/llm/disconnect" hx-boost="false"><button class="btn-link" type="submit">Go back to plain templates</button></form>{{end}}
     {{else}}<p class="muted">Ask an administrator to set this up.</p>{{end}}
   </details>
+
+  {{if .Recent}}
+  <details class="source" {{if not .Open}}open{{end}}>
+    <summary><span class="source-title">Recent alerts</span></summary>
+    <ul class="alert-log">
+      {{range .Recent}}<li>
+        <div><span>{{if .URL}}<a class="plain" href="{{.URL}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</span><time class="muted">{{ago .At}}</time></div>
+        <p>{{range .To}}<span class="pill pill-{{if eq .State "sent"}}done{{else if eq .State "skipped"}}pending{{else}}need{{end}}">{{.Name}} {{.Text}}</span>{{end}}</p>
+        {{range .To}}{{if .Error}}<p class="hint">{{.Name}}: {{.Error}}</p>{{end}}{{end}}
+      </li>{{end}}
+    </ul>
+  </details>
+  {{end}}
 
   <div class="step-foot">
     <a class="btn-link" href="{{if .Live.Complete}}/setup/done{{else}}/setup{{end}}">Back</a>

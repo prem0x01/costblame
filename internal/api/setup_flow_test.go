@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"net/url"
 	"os"
 	"regexp"
@@ -47,6 +48,7 @@ type setupStack struct {
 	mgr     *live.Manager
 	set     *settings.Service
 	costErr *atomic.Pointer[error]
+	mailErr *atomic.Pointer[error]
 }
 
 func newSetupStack(t *testing.T, base *config.Config) *setupStack {
@@ -64,7 +66,7 @@ func newSetupStack(t *testing.T, base *config.Config) *setupStack {
 	must(t, err)
 
 	if base == nil {
-		base = &config.Config{}
+		base = &config.Config{Notify: config.NotifyConfig{Rules: config.AlertRules{Unexplained: true, MinExtraUSD: 25, SpikeOver: true, CheckFailed: true}}}
 	}
 	base.Cost.PollInterval = time.Hour
 	mgr, err := live.New(base, store, set)
@@ -78,6 +80,13 @@ func newSetupStack(t *testing.T, base *config.Config) *setupStack {
 	e := errors.New("get credentials: failed to refresh cached credentials, no EC2 IMDS role found")
 	costErr.Store(&e)
 	mgr.SetSlackTester(func(context.Context, config.SlackConfig) error { return nil })
+	mailErr := &atomic.Pointer[error]{}
+	mgr.SetEmailTester(func(context.Context, config.EmailConfig) error {
+		if e := mailErr.Load(); e != nil {
+			return *e
+		}
+		return nil
+	})
 	mgr.SetSlackReviewer(handlers.SlackReviewer(store, svc))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -87,7 +96,7 @@ func newSetupStack(t *testing.T, base *config.Config) *setupStack {
 	s := api.New("", apiToken, store, nil, ui, api.WithAuth(svc, false), api.WithWebhooks(mgr.Webhooks()))
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
-	return &setupStack{stack: &stack{t: t, srv: srv, store: store, svc: svc}, mgr: mgr, set: set, costErr: costErr}
+	return &setupStack{stack: &stack{t: t, srv: srv, store: store, svc: svc}, mgr: mgr, set: set, costErr: costErr, mailErr: mailErr}
 }
 
 func (s *setupStack) fail(msg string) {
@@ -297,11 +306,12 @@ func TestSetup_OnlyAdministratorsCanChangeAnything(t *testing.T) {
 	}
 	for _, p := range []string{"/admin/setup/cost", "/admin/setup/cost/verify", "/admin/setup/cost/disconnect",
 		"/admin/setup/deploys/github/connect", "/admin/setup/deploys/github/regenerate", "/admin/setup/deploys/github/options",
-		"/admin/setup/deploys/github/disconnect", "/admin/setup/slack", "/admin/setup/llm"} {
+		"/admin/setup/deploys/github/disconnect", "/admin/setup/slack", "/admin/setup/llm",
+		"/admin/setup/email", "/admin/setup/email/disconnect", "/admin/setup/alerts"} {
 		resp, _ := s.do(member, "POST", p, url.Values{"region": {"eu-west-1"}}, nil)
 		wantStatus(t, "member POST "+p, resp, 403)
 	}
-	for _, sec := range []string{config.SecAWS, config.SecGitHub, config.SecSlack, config.SecLLM} {
+	for _, sec := range []string{config.SecAWS, config.SecGitHub, config.SecSlack, config.SecLLM, config.SecEmail, config.SecAlerts} {
 		if _, found, _ := s.store.GetSettings(context.Background(), sec); found {
 			t.Errorf("a member managed to save %s", sec)
 		}
@@ -375,6 +385,7 @@ func TestSetup_SecretsAreNeverShownAgain(t *testing.T) {
 	admin := s.setup()
 	const (
 		slackTok  = "xoxb-SECRET-slack-token-0001"
+		mailPass  = "SECRET-mail-password-0006"
 		slackSign = "feedfacefeedfacefeedfacefeedface"
 		llmKey    = "sk-SECRET-llm-key-0002"
 		ghTok     = "ghp_SECRETgithubtoken0003"
@@ -393,12 +404,13 @@ func TestSetup_SecretsAreNeverShownAgain(t *testing.T) {
 	post("/admin/setup/deploys/github/connect", url.Values{})
 	post("/admin/setup/deploys/github/options", url.Values{"token": {ghTok}, "deploy_workflows": {"Deploy"}})
 	post("/admin/setup/slack", url.Values{"bot_token": {slackTok}, "channel": {"#costs"}, "signing_secret": {slackSign}})
+	post("/admin/setup/email", url.Values{"host": {"smtp.example.com"}, "port": {"587"}, "username": {"bot@example.com"}, "password": {mailPass}, "to": {"a@example.com"}})
 	body := post("/admin/setup/llm", url.Values{"provider": {"ollama"}, "api_key": {llmKey}, "base_url": {llm.URL + "/v1"}, "model": {"m"}})
 	if !strings.Contains(body, "Cost for AWS Lambda rose after PR 1423.") {
 		t.Errorf("the sample narrative is not shown after saving the AI settings:\n%s", body)
 	}
 
-	secrets := []string{slackTok, slackSign, llmKey, ghTok, awsKey, awsSec}
+	secrets := []string{slackTok, slackSign, mailPass, llmKey, ghTok, awsKey, awsSec}
 	for _, p := range []string{"/setup/cost", "/setup/deploys", "/setup/deploys/github", "/setup/extras", "/setup/done", "/admin/audit", "/admin/users", "/"} {
 		_, page := s.do(admin, "GET", p, nil, nil)
 		for _, sec := range secrets {
@@ -408,7 +420,7 @@ func TestSetup_SecretsAreNeverShownAgain(t *testing.T) {
 		}
 	}
 	// ...nor is any of them stored in plain text.
-	for _, sec := range []string{config.SecAWS, config.SecGitHub, config.SecSlack, config.SecLLM} {
+	for _, sec := range []string{config.SecAWS, config.SecGitHub, config.SecSlack, config.SecLLM, config.SecEmail} {
 		raw, found, _ := s.store.GetSettings(context.Background(), sec)
 		if !found {
 			t.Fatalf("%s was not saved", sec)
@@ -486,6 +498,98 @@ func TestSetup_SlackButtons(t *testing.T) {
 	}
 	if _, log := s.do(admin, "GET", "/admin/audit", nil, nil); !strings.Contains(log, "alice (Slack)") || !strings.Contains(log, "U0AAAAAA") {
 		t.Error("the audit log does not name who clicked")
+	}
+}
+
+func TestSetup_Email(t *testing.T) {
+	s := newSetupStack(t, nil)
+	admin := s.setup()
+	form := func(change ...string) url.Values {
+		v := url.Values{"host": {"smtp.example.com"}, "port": {"587"}, "username": {"bot@example.com"}, "password": {"hunter22"}, "from": {""}, "to": {"a@example.com; Bob <b@example.com>"}}
+		for i := 0; i < len(change); i += 2 {
+			v.Set(change[i], change[i+1])
+		}
+		return v
+	}
+	for name, bad := range map[string]url.Values{
+		"no server":          form("host", ""),
+		"server is a URL":    form("host", "https://smtp.example.com"),
+		"line break in host": form("host", "smtp.example.com\r\nX: y"),
+		"port":               form("port", "99999"),
+		"nobody to write to": form("to", " , "),
+		"bad recipient":      form("to", "a@example.com, nobody"),
+		"header injection":   form("from", "a@example.com\r\nBcc: v@example.com"),
+		"no password":        form("password", ""),
+	} {
+		resp, body := s.do(admin, "POST", "/admin/setup/email", bad, nil)
+		if resp.StatusCode != 400 || !strings.Contains(body, "form-error") {
+			t.Errorf("%s: status %d, want 400 with an explanation", name, resp.StatusCode)
+		}
+	}
+	if _, found, _ := s.store.GetSettings(context.Background(), config.SecEmail); found {
+		t.Fatal("invalid input was saved")
+	}
+
+	resp, body := s.do(admin, "POST", "/admin/setup/email", form("host", "smtp.example.com:2525"), nil)
+	wantStatus(t, "saving", resp, 200)
+	if !strings.Contains(body, "Test email sent to a@example.com, b@example.com") {
+		t.Error("the page does not say the test was sent")
+	}
+	got, _ := s.set.Get(context.Background(), config.SecEmail)
+	if got.Values["from"] != "bot@example.com" || got.Values["port"] != "2525" || got.Values["host"] != "smtp.example.com" {
+		t.Errorf("saved %v", got.Values)
+	}
+
+	// The saved password goes only to the server it was entered for.
+	resp, _ = s.do(admin, "POST", "/admin/setup/email", form("password", "", "port", "2525"), nil)
+	wantStatus(t, "keeping the password", resp, 200)
+	for name, v := range map[string]url.Values{
+		"other server":  form("password", "", "host", "smtp.evil.example"),
+		"other user":    form("password", "", "username", "eve@example.com"),
+		"no encryption": form("password", "", "no_tls", "on"),
+	} {
+		resp, _ = s.do(admin, "POST", "/admin/setup/email", v, nil)
+		wantStatus(t, "reusing the password: "+name, resp, 400)
+	}
+	if got, _ := s.set.Get(context.Background(), config.SecEmail); got.Values["host"] != "smtp.example.com" || got.Values["password"] != "hunter22" {
+		t.Errorf("a refused change was saved: %v", got.Values["host"])
+	}
+
+	err := error(&textproto.Error{Code: 535, Msg: "5.7.8 Username and Password not accepted"})
+	s.mailErr.Store(&err)
+	resp, body = s.do(admin, "POST", "/admin/setup/email", form(), nil)
+	if resp.StatusCode != 502 || !strings.Contains(body, "app password") {
+		t.Errorf("a rejected password: status %d without a hint about app passwords", resp.StatusCode)
+	}
+	s.do(admin, "POST", "/admin/setup/email/disconnect", url.Values{}, nil)
+	if s.mgr.Status(context.Background()).EmailConfigured {
+		t.Error("email is still on after turning it off")
+	}
+}
+
+func TestSetup_AlertRules(t *testing.T) {
+	s := newSetupStack(t, nil)
+	admin := s.setup()
+	ctx := context.Background()
+	if r := s.mgr.Status(ctx).AlertRules; !r.Unexplained || !r.Over || !r.CheckFailed || r.MinExtraUSD != 25 {
+		t.Errorf("defaults = %+v", r)
+	}
+	for _, v := range []url.Values{
+		{"min_extra_usd": {"lots"}}, {"min_extra_usd": {"-1"}}, {"min_extra_usd": {"NaN"}},
+		{"min_extra_usd": {"25"}, "public_url": {"javascript:alert(1)"}}, {"min_extra_usd": {"25"}, "public_url": {"https://user:pw@example.com"}},
+	} {
+		resp, _ := s.do(admin, "POST", "/admin/setup/alerts", v, nil)
+		wantStatus(t, fmt.Sprint(v), resp, 400)
+	}
+	resp, _ := s.do(admin, "POST", "/admin/setup/alerts", url.Values{"unexplained": {"on"}, "min_extra_usd": {"$100"}, "public_url": {"https://cb.example.com/"}}, nil)
+	wantStatus(t, "saving rules", resp, 303)
+	st := s.mgr.Status(ctx)
+	if r := st.AlertRules; !r.Unexplained || r.Over || r.CheckFailed || r.MinExtraUSD != 100 || st.PublicURL != "https://cb.example.com" {
+		t.Errorf("rules = %+v, address %q", r, st.PublicURL)
+	}
+	// The address comes from an administrator, never from a request.
+	if _, body := s.do(admin, "GET", "/setup/extras", nil, map[string]string{"Host": "evil.example"}); strings.Contains(body, `name="public_url" value="http://evil`) {
+		t.Error("the page took the address from the request although one is saved")
 	}
 }
 

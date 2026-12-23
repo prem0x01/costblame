@@ -6,12 +6,16 @@ package live
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/textproto"
 	"os"
 	"strings"
+	"syscall"
 
 	"github.com/prem0x01/costblame/internal/collect"
 	argocdcollect "github.com/prem0x01/costblame/internal/collect/argocd"
@@ -21,24 +25,35 @@ import (
 	"github.com/prem0x01/costblame/internal/correlate"
 	"github.com/prem0x01/costblame/internal/narrative"
 	"github.com/prem0x01/costblame/internal/notify"
+	emailnotify "github.com/prem0x01/costblame/internal/notify/email"
 	slacknotify "github.com/prem0x01/costblame/internal/notify/slack"
 	webhooknotify "github.com/prem0x01/costblame/internal/notify/webhook"
 )
 
-// buildNotifier assembles the alert fan-out from every configured destination.
-// Returns a no-op notifier when nothing is configured.
-func buildNotifier(cfg config.NotifyConfig) notify.Notifier {
-	var notifiers []notify.Notifier
+// buildDestinations returns every configured alert destination. One that is
+// misconfigured is reported and left out; the others still work.
+func buildDestinations(cfg config.NotifyConfig) (dests []notify.Notifier, problems map[string]string) {
+	problems = map[string]string{}
 	if cfg.Slack.BotToken != "" {
-		notifiers = append(notifiers, slacknotify.New(cfg.Slack.BotToken, cfg.Slack.Channel, cfg.Slack.MinConfidence, cfg.Slack.SigningSecret != ""))
+		dests = append(dests, slacknotify.New(cfg.Slack.BotToken, cfg.Slack.Channel, cfg.Slack.MinConfidence, cfg.Slack.SigningSecret != ""))
+	}
+	if cfg.Email.Enabled() {
+		if n, err := newEmail(cfg.Email); err != nil {
+			slog.Error("email alerts are off", "err", err)
+			problems[config.SecEmail] = err.Error()
+		} else {
+			dests = append(dests, n)
+		}
 	}
 	if cfg.Webhook.URL != "" {
-		notifiers = append(notifiers, webhooknotify.New(cfg.Webhook.URL, cfg.Webhook.MinConfidence))
+		dests = append(dests, webhooknotify.New(cfg.Webhook.URL, cfg.Webhook.MinConfidence))
 	}
-	if len(notifiers) == 0 {
-		return &notify.Noop{}
-	}
-	return notify.NewMulti(notifiers...)
+	return dests, problems
+}
+
+func newEmail(c config.EmailConfig) (*emailnotify.Notifier, error) {
+	return emailnotify.New(emailnotify.Config{Host: c.Host, Port: c.Port, Security: c.Security,
+		Username: c.Username, Password: c.Password, From: c.From, To: c.To})
 }
 
 // buildDeploySources returns every CI/CD adapter whose credentials are
@@ -236,6 +251,61 @@ var errNoSlack = errors.New("slack is not set up")
 
 func testSlack(ctx context.Context, cfg config.SlackConfig) error {
 	return slacknotify.New(cfg.BotToken, cfg.Channel, cfg.MinConfidence, false).Test(ctx)
+}
+
+var errNoEmail = errors.New("email is not set up")
+
+func testEmail(ctx context.Context, cfg config.EmailConfig) error {
+	n, err := newEmail(cfg)
+	if err != nil {
+		return err
+	}
+	return n.Test(ctx)
+}
+
+// FriendlyEmailError turns a mail server's answer into an instruction.
+func FriendlyEmailError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var (
+		rejected *emailnotify.RejectedError
+		reply    *textproto.Error
+		dns      *net.DNSError
+		cert     *tls.CertificateVerificationError
+		record   tls.RecordHeaderError
+	)
+	switch {
+	case errors.Is(err, emailnotify.ErrNoStartTLS):
+		return "This server doesn't offer encryption on that port. Try port 587 or 465."
+	case errors.Is(err, emailnotify.ErrPlainAuth):
+		return "Signing in needs an encrypted connection. Turn off \"no encryption\", or leave the username empty."
+	case errors.Is(err, emailnotify.ErrNoAuth):
+		return "This server doesn't accept a username and password on that port. Try port 587 or 465, or leave the username empty."
+	case errors.As(err, &rejected):
+		return "The mail server refused these addresses: " + strings.Join(rejected.Addresses, ", ") + "."
+	case errors.As(err, &dns):
+		return "There is no mail server called " + dns.Name + ". Check the name for typos."
+	case errors.As(err, &cert):
+		return "The server's certificate isn't valid for that name, so the connection isn't safe. Check the server name."
+	case errors.As(err, &record):
+		return "The server didn't answer with encryption on that port. Port 465 is encrypted from the start; most others are not. Try port 587."
+	case errors.As(err, &reply):
+		switch {
+		case reply.Code == 535 || reply.Code == 534:
+			return "The server rejected this username or password. Gmail and some other providers need an app password instead of your normal one."
+		case reply.Code == 530:
+			return "This server needs a username and password."
+		case strings.Contains(err.Error(), "sender refused"):
+			return "The server won't send from that address. Use one that belongs to the account you sign in with, or that you have verified with your provider."
+		}
+		return "The mail server refused the message: " + reply.Error()
+	case errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err):
+		return "The mail server didn't answer. Check the name and port, and that this machine's network allows outgoing mail; many cloud providers block port 25."
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "Nothing answered on that port. Most providers use 587 or 465."
+	}
+	return "Sending failed: " + err.Error()
 }
 
 // FriendlySlackError turns Slack's error codes into an instruction.

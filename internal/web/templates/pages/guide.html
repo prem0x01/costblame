@@ -11,7 +11,7 @@
     <li><b>It reads your bill</b><span>Daily spend per AWS service, from Cost Explorer. The last 30 days set what's normal for each one.</span></li>
     <li><b>It hears about deploys</b><span>GitHub, GitLab or ArgoCD tells costblame each time something ships.</span></li>
     <li><b>It spots a spike</b><span>A service is flagged when it costs far more than its usual day-to-day swing. New services need about a week of history first.</span></li>
-    <li><b>It names suspects</b><span>Deploys from the three days before the spike are scored and ranked. A strong match can be sent to Slack.</span></li>
+    <li><b>It names suspects</b><span>Deploys from the three days before the spike are scored and ranked. A strong match can be sent to you by email or Slack.</span></li>
   </ol>
   {{if .HasDemo}}<p><a class="btn" href="/demo">See all of this in the demo</a></p>{{end}}
 </section>
@@ -42,12 +42,23 @@
 </section>
 
 <section>
+  <h2>When you get an alert</h2>
+  <p>Alerts go to email, Slack or both. Turn them on under <a class="plain" href="/setup/extras">Alerts &amp; AI</a>, where you can also see which ones were delivered.</p>
+  <dl class="terms wide">
+    <dt>A likely cause</dt><dd>A service spiked and one deploy is a strong match. Once per deploy, however many days the spike lasts.</dd>
+    <dt>No clear cause</dt><dd>A service spiked by $25 a day or more (you can change this) and nothing explains it. Sent about half an hour after the spike is found, so late deploys can still be matched.</dd>
+    <dt>It's over</dt><dd>Sent after two quiet days, with what the spike cost in total. If the cost only <em>settled</em> at a higher level, it says so: after about two weeks costblame treats a new level as normal, but you are still paying for it.</dd>
+    <dt>The bill can't be read</dt><dd>Sent when checks have failed for half an hour, and again when they work.</dd>
+  </dl>
+</section>
+
+<section>
   <h2>Words you'll see</h2>
   <dl class="terms">
     <dt>Spike</dt><dd>A day when one service cost far more than normal.</dd>
     <dt>Suspect</dt><dd>A deploy that landed close enough to a spike to be the cause.</dd>
     <dt>Needs review</dt><dd>There are suspects, but none was a strong match. A person should look.</dd>
-    <dt>Alerted</dt><dd>The top suspect was a strong match. If Slack is connected, a message was sent.</dd>
+    <dt>Alerted</dt><dd>The top suspect was a strong match. If email or Slack is connected, a message was sent.</dd>
     <dt>No suspect</dt><dd>Nothing shipped near the spike, or costblame wasn't told about it.</dd>
   </dl>
 </section>

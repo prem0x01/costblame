@@ -32,6 +32,9 @@ var Schemas = map[string][]Field{
 	config.SecArgoCD: {{Name: "token", Secret: true, Reveal: true}},
 	config.SecLLM:    {{Name: "provider"}, {Name: "api_key", Secret: true}, {Name: "model"}, {Name: "base_url"}},
 	config.SecSlack:  {{Name: "bot_token", Secret: true}, {Name: "signing_secret", Secret: true}, {Name: "channel"}, {Name: "min_confidence"}},
+	config.SecEmail: {{Name: "host"}, {Name: "port"}, {Name: "security"}, {Name: "username"}, {Name: "password", Secret: true},
+		{Name: "from"}, {Name: "to"}},
+	config.SecAlerts: {{Name: "unexplained"}, {Name: "min_extra_usd"}, {Name: "spike_over"}, {Name: "check_failed"}, {Name: "public_url"}},
 }
 
 const maxValueLen = 4096
@@ -255,6 +258,35 @@ func (s *Service) Overlay(ctx context.Context, cfg *config.Config) (unreadable m
 		if f, err := strconv.ParseFloat(v["min_confidence"], 64); err == nil && f > 0 && f <= 1 {
 			cfg.Notify.Slack.MinConfidence = f
 		}
+	}
+	if v, ok, err := get(config.SecEmail); err != nil {
+		return nil, err
+	} else if ok {
+		e := config.EmailConfig{Host: v["host"], Port: 587, Security: v["security"], Username: v["username"],
+			Password: v["password"], From: v["from"], To: splitList(v["to"])}
+		if p, err := strconv.Atoi(v["port"]); err == nil {
+			e.Port = p
+		}
+		cfg.Notify.Email = e
+	}
+	if v, ok, err := get(config.SecAlerts); err != nil {
+		return nil, err
+	} else if ok {
+		r := config.AlertRules{Unexplained: v["unexplained"] == "on", SpikeOver: v["spike_over"] == "on", CheckFailed: v["check_failed"] == "on",
+			MinExtraUSD: cfg.Notify.Rules.MinExtraUSD}
+		if f, err := strconv.ParseFloat(v["min_extra_usd"], 64); err == nil && f >= 0 {
+			r.MinExtraUSD = f
+		}
+		cfg.Notify.Rules = r
+	}
+	// The address has its own config key, so it applies even when the rules are
+	// set by the config file.
+	if cfg.Server.PublicURL == "" {
+		got, err := s.Get(ctx, config.SecAlerts)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Server.PublicURL = got.Values["public_url"]
 	}
 	return unreadable, nil
 }

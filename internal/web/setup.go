@@ -25,6 +25,7 @@ type Setup interface {
 	VerifyCost(ctx context.Context) (live.CostStatus, error)
 	PreviewNarrative(ctx context.Context) (text, mode string, err error)
 	TestSlack(ctx context.Context) error
+	TestEmail(ctx context.Context) error
 	Locked(section string) bool
 }
 
@@ -78,6 +79,9 @@ func (h *Handler) registerSetup(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/setup/deploys/{source}/regenerate", h.SourceRegenerate)
 	mux.HandleFunc("POST /admin/setup/deploys/{source}/options", h.SourceOptions)
 	mux.HandleFunc("POST /admin/setup/deploys/{source}/disconnect", h.SourceDisconnect)
+	mux.HandleFunc("POST /admin/setup/email", h.EmailSave)
+	mux.HandleFunc("POST /admin/setup/email/disconnect", h.EmailDisconnect)
+	mux.HandleFunc("POST /admin/setup/alerts", h.RulesSave)
 	mux.HandleFunc("POST /admin/setup/slack", h.SlackSave)
 	mux.HandleFunc("POST /admin/setup/slack/disconnect", h.SlackDisconnect)
 	mux.HandleFunc("POST /admin/setup/llm", h.LLMSave)
@@ -160,7 +164,11 @@ type setupData struct {
 	Slack   simpleView
 	LLM     simpleView
 	Preview string // a sample narrative, after saving the AI settings
-	TestOK  string // "Test message sent", after saving Slack
+	TestOK  string // "Test message sent", after saving Slack or email
+	Email   emailView
+	Rules   rulesView
+	Recent  []recentAlert
+	Open    string // the section of the alerts page to show open
 }
 
 var setupNotices = map[string]string{
@@ -575,6 +583,7 @@ func (h *Handler) extrasData(r *http.Request) setupData {
 	lv, _ := h.settings.View(ctx, config.SecLLM)
 	d.LLM = simpleView{Locked: h.setup.Locked(config.SecLLM), Configured: d.Live.Narrative != "template", View: lv,
 		Provider: lv.Values["provider"], Model: lv.Values["model"], BaseURL: lv.Values["base_url"], Problem: d.Live.Problems[config.SecLLM]}
+	h.alertsData(r, &d)
 	return d
 }
 
@@ -594,7 +603,7 @@ func (h *Handler) SlackSave(w http.ResponseWriter, r *http.Request) {
 	channel := strings.TrimSpace(r.PostFormValue("channel"))
 	fail := func(status int, msg string) {
 		d := h.extrasData(r)
-		d.Error = msg
+		d.Error, d.Open = msg, "slack"
 		h.render(w, status, "setup_extras.html", d)
 	}
 	cur, _ := h.settings.Get(ctx, config.SecSlack)
@@ -623,6 +632,7 @@ func (h *Handler) SlackSave(w http.ResponseWriter, r *http.Request) {
 		slog.Error("setup: applying", "err", err)
 	}
 	d := h.extrasData(r)
+	d.Open = "slack"
 	if err := h.setup.TestSlack(ctx); err != nil {
 		d.Error = live.FriendlySlackError(err)
 		h.render(w, http.StatusBadGateway, "setup_extras.html", d)
@@ -650,7 +660,7 @@ func (h *Handler) LLMSave(w http.ResponseWriter, r *http.Request) {
 	provider := r.PostFormValue("provider")
 	fail := func(status int, msg string) {
 		d := h.extrasData(r)
-		d.Error = msg
+		d.Error, d.Open = msg, "llm"
 		h.render(w, status, "setup_extras.html", d)
 	}
 	if !llmProviders[provider] {

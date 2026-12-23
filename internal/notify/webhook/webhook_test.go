@@ -18,7 +18,7 @@ func TestSend_IncludesTheChangeURL(t *testing.T) {
 	defer srv.Close()
 	edge := &models.BlameEdge{ConfidenceScore: 0.8, DeployEvent: &models.DeployEvent{
 		Source: models.DeploySourceGitLabCI, PRNumber: 5, RawPayload: []byte(`{"project":{"web_url":"https://gitlab.com/acme/api"}}`)}}
-	if err := New(srv.URL, 0.5).Send(context.Background(), models.BlameGraph{TopBlame: edge}); err != nil {
+	if err := New(srv.URL, 0.5).Send(context.Background(), models.Alert{Kind: models.AlertCause, Edge: edge, ChangeURL: edge.DeployEvent.ChangeURL()}); err != nil {
 		t.Fatal(err)
 	}
 	if got["change_url"] != "https://gitlab.com/acme/api/-/merge_requests/5" {

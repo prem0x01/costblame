@@ -7,16 +7,17 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/prem0x01/costblame/internal/alert"
 	"github.com/prem0x01/costblame/internal/collect"
 	"github.com/prem0x01/costblame/internal/collect/aws"
 	"github.com/prem0x01/costblame/internal/config"
 	"github.com/prem0x01/costblame/internal/correlate"
 	"github.com/prem0x01/costblame/internal/narrative"
-	"github.com/prem0x01/costblame/internal/notify"
 	slacknotify "github.com/prem0x01/costblame/internal/notify/slack"
 	"github.com/prem0x01/costblame/internal/settings"
 	"github.com/prem0x01/costblame/pkg/models"
@@ -29,6 +30,7 @@ type Store interface {
 	UpsertDeployEvent(ctx context.Context, e models.DeployEvent) error
 	RecordDelivery(ctx context.Context, source string, at time.Time) error
 	LastDelivery(ctx context.Context, source string) (time.Time, bool, error)
+	alert.Store
 }
 
 // SourceNames are the deploy sources, in display order. They are also the
@@ -45,7 +47,7 @@ type Manager struct {
 	sm    *correlate.ServiceMap
 
 	gen   *swapGenerator
-	notif *swapNotifier
+	out   *alert.Outbox
 	hooks atomic.Pointer[map[string]http.Handler]
 
 	mu      sync.Mutex // serialises Reload and Verify*
@@ -60,6 +62,7 @@ type Manager struct {
 	// Replaceable for tests and for custom cost providers; see the Set* methods.
 	newCostSource func(context.Context, config.CostConfig) (collect.CostSource, error)
 	slackTest     func(context.Context, config.SlackConfig) error
+	emailTest     func(context.Context, config.EmailConfig) error
 	slackReview   slacknotify.Reviewer
 	verifyEvery   time.Duration
 
@@ -67,7 +70,12 @@ type Manager struct {
 	cost      CostStatus
 	narrative string
 	slackOn   bool
-	costFails int // failed checks in a row
+	costFails int       // failed checks in a row
+	costKnown time.Time // last success, by this or an earlier run; zero if it never worked
+	failSince time.Time // first of the failures in a row
+	rules     alert.Rules
+	emailOn   bool
+	webhookOn bool
 
 	slackButtons bool // alerts carry working Confirm and Dismiss buttons
 	problems     map[string]string
@@ -84,9 +92,9 @@ func New(base *config.Config, store Store, set *settings.Service) (*Manager, err
 	}
 	m := &Manager{
 		base: base, store: store, set: set, sm: sm,
-		gen: &swapGenerator{}, notif: &swapNotifier{},
+		gen: &swapGenerator{}, out: alert.NewOutbox(store),
 		cons: map[string]*consumer{}, problems: map[string]string{}, unreadable: map[string][]string{},
-		newCostSource: buildCostSource, slackTest: testSlack, verifyEvery: defaultVerifyEvery,
+		newCostSource: buildCostSource, slackTest: testSlack, emailTest: testEmail, verifyEvery: defaultVerifyEvery,
 	}
 	empty := map[string]http.Handler{}
 	m.hooks.Store(&empty)
@@ -102,6 +110,9 @@ func (m *Manager) SetCostSourceFactory(f func(context.Context, config.CostConfig
 // SetSlackTester replaces the Slack test call. Call it before Start.
 func (m *Manager) SetSlackTester(f func(context.Context, config.SlackConfig) error) { m.slackTest = f }
 
+// SetEmailTester replaces the test email. Call it before Start.
+func (m *Manager) SetEmailTester(f func(context.Context, config.EmailConfig) error) { m.emailTest = f }
+
 // SetSlackReviewer sets what a click on an alert's button does. Call it before
 // Start; without it alerts have no working buttons and Slack gets a 404.
 func (m *Manager) SetSlackReviewer(f slacknotify.Reviewer) { m.slackReview = f }
@@ -109,7 +120,7 @@ func (m *Manager) SetSlackReviewer(f slacknotify.Reviewer) { m.slackReview = f }
 // Generator and Notifier return stable handles for the correlation engine; what
 // they delegate to changes on Reload.
 func (m *Manager) Generator() correlate.NarrativeGenerator { return m.gen }
-func (m *Manager) Notifier() correlate.Notifier            { return m.notif }
+func (m *Manager) Notifier() correlate.Notifier            { return m.out }
 
 // Start applies the configuration for the first time and begins collecting. The
 // parts run until ctx ends.
@@ -117,7 +128,18 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ctx = ctx
-	return m.reload(ctx, true)
+	// A bill that was read recently and fails from the first check on is news; one
+	// that was never read is just not set up yet.
+	if _, readAt, ok, err := m.store.LatestCostDay(ctx); err != nil {
+		return fmt.Errorf("reading the last bill check: %w", err)
+	} else if ok && time.Since(readAt) < 7*24*time.Hour {
+		m.costKnown = readAt
+	}
+	if err := m.reload(ctx, true); err != nil {
+		return err
+	}
+	go alert.NewWatcher(m.store, m.out, m.alertRules, m.billHealth).Run(ctx)
+	return nil
 }
 
 // Reload re-reads settings and applies whatever changed.
@@ -161,12 +183,16 @@ func (m *Manager) reload(ctx context.Context, first bool) error {
 		m.narrative = mode
 		m.stMu.Unlock()
 	}
-	if changed(func(c *config.Config) any { return c.Notify }) {
+	if changed(func(c *config.Config) any { return []any{c.Notify, c.Server.PublicURL} }) {
 		nc := eff.Notify
 		if m.slackReview == nil {
 			nc.Slack.SigningSecret = "" // nothing would answer a click
 		}
-		m.notif.set(buildNotifier(nc))
+		dests, bad := buildDestinations(nc)
+		for sec, why := range bad {
+			problems[sec] = why
+		}
+		m.out.Configure(ctx, dests, strings.TrimRight(eff.Server.PublicURL, "/"))
 		buttons := nc.Slack.BotToken != "" && nc.Slack.SigningSecret != ""
 		if s := nc.Slack; buttons {
 			m.setHook("slack", slacknotify.NewInteractions(s.SigningSecret, m.slackReview))
@@ -175,6 +201,10 @@ func (m *Manager) reload(ctx context.Context, first bool) error {
 		}
 		m.stMu.Lock()
 		m.slackOn, m.slackButtons = eff.Notify.Slack.BotToken != "", buttons
+		m.emailOn = eff.Notify.Email.Enabled() && bad[config.SecEmail] == ""
+		m.webhookOn = eff.Notify.Webhook.URL != ""
+		r := eff.Notify.Rules
+		m.rules = alert.Rules{Unexplained: r.Unexplained, MinExtraUSD: r.MinExtraUSD, Over: r.SpikeOver, CheckFailed: r.CheckFailed}
 		m.stMu.Unlock()
 	}
 	m.applySources(eff, first)
@@ -189,6 +219,19 @@ func (m *Manager) reload(ctx context.Context, first bool) error {
 	m.problems, m.unreadable = problems, unread
 	m.stMu.Unlock()
 	return nil
+}
+
+func (m *Manager) alertRules() alert.Rules {
+	m.stMu.RLock()
+	defer m.stMu.RUnlock()
+	return m.rules
+}
+
+// billHealth is what the alert watcher needs to notice that checks stopped working.
+func (m *Manager) billHealth() alert.Health {
+	m.stMu.RLock()
+	defer m.stMu.RUnlock()
+	return alert.Health{Worked: !m.costKnown.IsZero(), LastSuccess: m.costKnown, FailingSince: m.failSince, Reason: m.cost.LastError}
 }
 
 // ---- deploy sources ----
@@ -352,7 +395,10 @@ func (m *Manager) applyCost(eff *config.Config, first bool) error {
 	m.poll, m.costSrc = nil, nil
 
 	m.stMu.Lock()
-	m.cost, m.costFails = CostStatus{Provider: eff.Cost.Provider}, 0
+	m.cost, m.costFails, m.failSince = CostStatus{Provider: eff.Cost.Provider}, 0, time.Time{}
+	if !first { // someone is changing this right now and sees the result on the page
+		m.costKnown = time.Time{}
+	}
 	m.stMu.Unlock()
 
 	src, err := m.newCostSource(m.ctx, eff.Cost)
@@ -484,14 +530,18 @@ func (m *Manager) collectCost(ctx context.Context, src collect.CostSource) error
 		if ctx.Err() == nil { // a shutdown or a swap is not a failure
 			slog.Error("cost collection failed", "err", err)
 			m.cost.LastError = FriendlyCostError(err)
+			if m.failSince.IsZero() {
+				m.failSince = m.cost.LastAttempt
+			}
 		}
 		m.costFails++
 		return err
 	}
 	slog.Info("cost snapshots collected", "count", len(snaps))
-	m.costFails = 0
+	m.costFails, m.failSince = 0, time.Time{}
 	m.cost.LastError = ""
 	m.cost.LastSuccess = m.cost.LastAttempt
+	m.costKnown = m.cost.LastSuccess
 	m.cost.Snapshots = len(snaps)
 	return nil
 }
@@ -546,15 +596,4 @@ func (s *swapGenerator) Generate(ctx context.Context, e models.BlameEdge) (strin
 		return b.g.Generate(ctx, e)
 	}
 	return (&narrative.NoopGenerator{}).Generate(ctx, e)
-}
-
-type swapNotifier struct{ v atomic.Pointer[notifBox] }
-type notifBox struct{ n notify.Notifier }
-
-func (s *swapNotifier) set(n notify.Notifier) { s.v.Store(&notifBox{n}) }
-func (s *swapNotifier) Send(ctx context.Context, g models.BlameGraph) error {
-	if b := s.v.Load(); b != nil {
-		return b.n.Send(ctx, g)
-	}
-	return nil
 }
