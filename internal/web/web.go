@@ -5,19 +5,35 @@
 package web
 
 import (
+	"context"
 	"net/http"
+	"time"
 
 	"github.com/prem0x01/costblame/internal/api/handlers"
 	"github.com/prem0x01/costblame/internal/auth"
+	"github.com/prem0x01/costblame/internal/demo"
 	"github.com/prem0x01/costblame/internal/settings"
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
+// Store is what the pages read: everything the JSON API reads, plus spend and
+// deploys.
+type Store interface {
+	handlers.BlameStore
+	SpendSince(ctx context.Context, from time.Time) ([]models.ServiceDay, error)
+	RecentDeploys(ctx context.Context, limit int) ([]models.DeployEvent, error)
+	DeployCount(ctx context.Context) (int, error)
+}
+
 // Handler serves the costblame HTML UI.
 type Handler struct {
-	store     handlers.BlameStore
+	store     Store
 	status    SystemStatus
 	templates *templateSet
+
+	basePath string      // prefix of every page link: "", or "/demo" for the demo
+	isDemo   bool        // this handler shows sample data
+	demo     *demo.Space // the Demo section; nil leaves it out
 
 	setup    Setup             // nil: the old read-only setup page
 	settings *settings.Service // where the setup pages save their values
@@ -41,16 +57,31 @@ func WithAuth(svc *auth.Service, secureCookies bool) Option {
 // operator instead of just showing empty tables. It panics if the embedded
 // templates fail to parse — that's a build-time defect, not a runtime
 // condition to recover from.
-func New(store handlers.BlameStore, status SystemStatus, opts ...Option) *Handler {
-	ts, err := loadTemplates()
-	if err != nil {
-		panic("web: loading templates: " + err.Error())
-	}
-	h := &Handler{store: store, status: status, templates: ts}
+func New(store Store, status SystemStatus, opts ...Option) *Handler {
+	h := newHandler(store, status, "")
 	for _, opt := range opts {
 		opt(h)
 	}
 	return h
+}
+
+func newHandler(store Store, status SystemStatus, basePath string) *Handler {
+	h := &Handler{store: store, status: status, basePath: basePath}
+	ts, err := loadTemplates(h.link)
+	if err != nil {
+		panic("web: loading templates: " + err.Error())
+	}
+	h.templates = ts
+	return h
+}
+
+// link is the address of a page in this handler's workspace, so the same
+// templates serve the real pages and the demo.
+func (h *Handler) link(path string) string {
+	if h.basePath != "" && path == "/" {
+		return h.basePath
+	}
+	return h.basePath + path
 }
 
 // pageBase carries the fields every page template needs regardless of its
@@ -65,12 +96,15 @@ type pageBase struct {
 	// NeedsReview counts spikes whose suspects nobody has acted on yet, shown
 	// next to Spikes in the sidebar.
 	NeedsReview int
+
+	Demo    bool // sample data: the layout says so on every page
+	HasDemo bool // the Demo section exists, so pages may link to it
 }
 
 // base builds the fields every page needs, including who is signed in so the
 // sidebar can show them and the admin links.
 func (h *Handler) base(r *http.Request, active string) pageBase {
-	b := pageBase{Active: active, Status: h.systemStatus(r.Context())}
+	b := pageBase{Active: active, Status: h.systemStatus(r.Context()), Demo: h.isDemo, HasDemo: h.demo != nil}
 	if id := auth.FromContext(r.Context()); id != nil && id.User != nil {
 		b.User, b.IsAdmin = id.User, id.IsAdmin()
 	}
@@ -82,18 +116,16 @@ func (h *Handler) base(r *http.Request, active string) pageBase {
 
 // Register mounts every UI route and the static asset handler on mux.
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /{$}", h.Dashboard)
+	h.registerPages(mux)
+	mux.HandleFunc("GET /guide", h.Guide)
 	if h.setup != nil {
 		h.registerSetup(mux)
 	} else {
 		mux.HandleFunc("GET /setup", h.Setup)
 	}
-	mux.HandleFunc("GET /blame", h.BlameList)
-	mux.HandleFunc("GET /blame/{id}", h.BlameDetail)
-	mux.HandleFunc("POST /blame/{id}/confirm", h.ConfirmBlame)
-	mux.HandleFunc("POST /blame/{id}/dismiss", h.DismissBlame)
-	mux.HandleFunc("GET /anomalies", h.AnomalyList)
-	mux.HandleFunc("GET /anomalies/{id}", h.AnomalyDetail)
+	if h.demo != nil {
+		h.registerDemo(mux)
+	}
 
 	if h.auth != nil {
 		h.registerAuth(mux)
@@ -104,4 +136,45 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		panic("web: mounting static assets: " + err.Error())
 	}
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(staticFS)))
+}
+
+type pageRoute struct {
+	method, path string
+	fn           http.HandlerFunc
+}
+
+// pageRoutes are the pages that show spend, spikes, suspects and deploys: the
+// ones that exist both for real and in the demo.
+func (h *Handler) pageRoutes() []pageRoute {
+	return []pageRoute{
+		{"GET", "/{$}", h.Home},
+		{"GET", "/blame", h.BlameList},
+		{"GET", "/blame/{id}", h.BlameDetail},
+		{"POST", "/blame/{id}/confirm", h.ConfirmBlame},
+		{"POST", "/blame/{id}/dismiss", h.DismissBlame},
+		{"GET", "/anomalies", h.AnomalyList},
+		{"GET", "/anomalies/{id}", h.AnomalyDetail},
+		{"GET", "/deploys", h.Deploys},
+	}
+}
+
+func (h *Handler) pattern(p pageRoute) string {
+	if h.basePath != "" && p.path == "/{$}" {
+		return p.method + " " + h.basePath
+	}
+	return p.method + " " + h.basePath + p.path
+}
+
+func (h *Handler) pagePatterns() []string {
+	var out []string
+	for _, p := range h.pageRoutes() {
+		out = append(out, h.pattern(p))
+	}
+	return out
+}
+
+func (h *Handler) registerPages(mux *http.ServeMux) {
+	for _, p := range h.pageRoutes() {
+		mux.HandleFunc(h.pattern(p), p.fn)
+	}
 }

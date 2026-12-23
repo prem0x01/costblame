@@ -3,6 +3,7 @@ package web
 import (
 	"fmt"
 	"html/template"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -94,7 +95,7 @@ func costChart(history []models.CostSnapshot, spike models.CostSnapshot, suspect
 			maxV = p.AmountUSD
 		}
 	}
-	maxV = niceCeil(maxV * 1.1)
+	maxV = niceMax(maxV*1.1, 3)
 	yAt := func(v float64) float64 { return chartTop + innerH*(1-v/maxV) }
 
 	var b strings.Builder
@@ -191,6 +192,74 @@ func beforeAfter(s models.CostSnapshot) template.HTML {
 		`<p class="ba-note">A timeline appears after a few more days of data.</p></div>`)
 }
 
+// ---- spendChart: total spend per day on the home page ----
+
+const (
+	spendW    = 760.0
+	spendH    = 220.0
+	spendLeft = 48.0
+	spendTop  = 10.0
+	spendBot  = 26.0
+)
+
+// spendChart draws one bar per day. A day on which any service was flagged is
+// marked in the spike colour. The tooltip text sits on a full-height target, so
+// short bars are as easy to point at as tall ones.
+func spendChart(v *spendView) template.HTML {
+	if v == nil || len(v.Days) == 0 {
+		return ""
+	}
+	// Place bars by date, so a day without data leaves a gap instead of
+	// quietly closing up.
+	first := v.Days[0].Day
+	slots := int(v.Latest.Day.Sub(first).Hours()/24) + 1
+	maxV := 0.0
+	for _, d := range v.Days {
+		maxV = max(maxV, d.USD)
+	}
+	maxV = niceMax(maxV*1.05, 3)
+	innerW, innerH := spendW-spendLeft, spendH-spendTop-spendBot
+	step := min(innerW/float64(slots), 40)
+	bar := min(step-2, 24)
+	bottom := spendTop + innerH
+
+	var b strings.Builder
+	fmt.Fprintf(&b, `<svg class="spend-chart" viewBox="0 0 %.0f %.0f" role="img" aria-label="Total spend per day, %s to %s">`,
+		spendW, spendH, first.Format("Jan 2"), v.Latest.Day.Format("Jan 2"))
+	for i := 0; i <= 3; i++ {
+		y := spendTop + innerH*(1-float64(i)/3)
+		fmt.Fprintf(&b, `<line class="cc-grid" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>`, spendLeft, spendW, y, y)
+		fmt.Fprintf(&b, `<text class="cc-axis" x="%.1f" y="%.1f" text-anchor="end">%s</text>`, spendLeft-8, y+4, esc(moneyShort(maxV*float64(i)/3)))
+	}
+	for i, d := range v.Days {
+		slot := d.Day.Sub(first).Hours() / 24
+		x := spendLeft + step*slot + (step-bar)/2
+		tip := fmt.Sprintf("%s · %s", d.Day.Format("Mon, Jan 2"), money(d.USD))
+		cls := "sc-bar"
+		if len(d.Spikes) > 0 {
+			cls = "sc-bar sc-spike"
+			tip += " · spike in " + strings.Join(d.Spikes, ", ")
+		}
+		hgt := max(innerH*d.USD/maxV, 0)
+		r := min(4, hgt, bar/2)
+		fmt.Fprintf(&b, `<g class="sc-day" data-tip="%s"><rect class="sc-hit" x="%.1f" y="%.1f" width="%.1f" height="%.1f"/>`+
+			`<path class="%s" d="M%.1f %.1fV%.1fq0 %.1f %.1f %.1fH%.1fq%.1f 0 %.1f %.1fV%.1fz"/></g>`,
+			esc(tip), spendLeft+step*slot, spendTop, step, innerH,
+			cls, x, bottom, bottom-hgt+r, -r, r, -r, x+bar-r, r, r, r, bottom)
+		// First day, last day, and roughly weekly in between, never crowding the last.
+		if last := len(v.Days) - 1; i == last || i%7 == 0 && last-i >= 4 {
+			// The last label ends at its bar, so it never runs off the chart.
+			at, anchor := x+bar/2, "middle"
+			if i == last && i > 0 {
+				at, anchor = x+bar, "end"
+			}
+			fmt.Fprintf(&b, `<text class="cc-axis" x="%.1f" y="%.1f" text-anchor="%s">%s</text>`, at, spendH-6, anchor, d.Day.Format("Jan 2"))
+		}
+	}
+	b.WriteString(`</svg>`)
+	return template.HTML(b.String())
+}
+
 // withSpike returns history sorted by time with the spike in it exactly once.
 func withSpike(history []models.CostSnapshot, spike models.CostSnapshot) []models.CostSnapshot {
 	out := make([]models.CostSnapshot, 0, len(history)+1)
@@ -234,23 +303,18 @@ func baseline(pts []models.CostSnapshot, spike models.CostSnapshot) (float64, bo
 	return (vals[m-1] + vals[m]) / 2, true
 }
 
-// niceCeil rounds up to 1, 2, 2.5 or 5 times a power of ten, so axis labels are
-// round numbers.
-func niceCeil(v float64) float64 {
+// niceMax returns the top of an axis split into n equal parts, chosen so that
+// every gridline is a round number and little of the plot is left empty.
+func niceMax(v float64, n int) float64 {
 	if v <= 0 {
-		return 1
+		return float64(n)
 	}
-	p := 1.0
-	for p*10 <= v {
-		p *= 10
-	}
-	for p > v {
-		p /= 10
-	}
-	for _, m := range []float64{1, 2, 2.5, 5, 10} {
-		if m*p >= v {
-			return m * p
+	step := v / float64(n)
+	p := math.Pow(10, math.Floor(math.Log10(step)))
+	for _, m := range []float64{1, 1.5, 2, 2.5, 3, 4, 5, 6, 8} {
+		if m*p >= step {
+			return m * p * float64(n)
 		}
 	}
-	return 10 * p
+	return 10 * p * float64(n)
 }

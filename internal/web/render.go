@@ -45,6 +45,10 @@ var funcMap = template.FuncMap{
 	"scoreWidth":      scoreWidth,
 	"sparkline":       sparkline,
 	"costChart":       costChart,
+	"spendChart":      spendChart,
+	"pageTitle":       pageTitle,
+	"join":            strings.Join,
+	"until":           until,
 	"shortSHA":        shortSHA,
 	"add":             func(a, b int) int { return a + b },
 	"lower":           strings.ToLower,
@@ -87,7 +91,14 @@ type templateSet struct {
 	partials *template.Template
 }
 
-func loadTemplates() (*templateSet, error) {
+// loadTemplates parses every page. link turns a page's path into its address in
+// the workspace these templates belong to (see Handler.link).
+func loadTemplates(link func(string) string) (*templateSet, error) {
+	funcs := template.FuncMap{"link": link}
+	for k, v := range funcMap {
+		funcs[k] = v
+	}
+
 	pageFiles, err := fs.Glob(assets, "templates/pages/*.html")
 	if err != nil {
 		return nil, err
@@ -99,7 +110,7 @@ func loadTemplates() (*templateSet, error) {
 		if strings.HasPrefix(filepath.Base(pf), "auth_") {
 			layout = "templates/auth_layout.html" // no sidebar: the user is not signed in yet
 		}
-		t, err := template.New(filepath.Base(pf)).Funcs(funcMap).ParseFS(
+		t, err := template.New(filepath.Base(pf)).Funcs(funcs).ParseFS(
 			assets, layout, "templates/partials/*.html", pf,
 		)
 		if err != nil {
@@ -108,7 +119,7 @@ func loadTemplates() (*templateSet, error) {
 		ts.pages[filepath.Base(pf)] = t
 	}
 
-	partials, err := template.New("partials").Funcs(funcMap).ParseFS(assets, "templates/partials/*.html")
+	partials, err := template.New("partials").Funcs(funcs).ParseFS(assets, "templates/partials/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("parsing partials: %w", err)
 	}

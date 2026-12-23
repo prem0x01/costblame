@@ -1,10 +1,10 @@
 {{define "content"}}
 {{$e := .Edge}}{{$d := $e.DeployEvent}}{{$a := $e.CostSnapshot}}
-<div class="crumbs"><a href="/blame">Suspects</a><span>/</span>{{if $a}}<a href="/anomalies/{{$e.CostSnapshotID}}">{{$a.Service}} spike</a><span>/</span>{{end}}<span>{{deployRef $d}}</span></div>
+<div class="crumbs"><a href="{{link "/anomalies"}}">Spikes</a><span>/</span>{{if $a}}<a href="{{link "/anomalies"}}/{{$e.CostSnapshotID}}">{{$a.Service}}</a><span>/</span>{{end}}<span>{{deployRef $d}}</span></div>
 <div class="page-head">
   <div>
     <h1>{{deployTitle $d}}</h1>
-    <p class="page-subtitle">Suspected of causing the {{if $a}}<a class="plain" href="/anomalies/{{$e.CostSnapshotID}}">{{$a.Service}} spike</a> on {{day $a.PeriodStart $a.Granularity}}{{else}}spike{{end}}.</p>
+    <p class="page-subtitle">Suspected of causing the {{if $a}}<a class="plain" href="{{link "/anomalies"}}/{{$e.CostSnapshotID}}">{{$a.Service}} spike</a> on {{day $a.PeriodStart $a.Granularity}}{{else}}spike{{end}}.</p>
   </div>
   {{template "status_badge.html" $e}}
 </div>
@@ -25,7 +25,7 @@
     <h2>{{$a.Service}} spend</h2>
     <div class="legend"><span><i class="l-spend"></i>Spend</span><span><i class="l-base"></i>Normal</span><span><i class="l-spike"></i>Spike</span><span><i class="l-deploy"></i>This deploy</span></div>
   </div>
-  {{costChart .History $a (slice1 $e)}}
+  <div class="chart-scroll">{{costChart .History $a (slice1 $e)}}</div>
 </div>
 {{end}}
 
@@ -34,7 +34,7 @@
 
     <div class="card panel">
       <div class="section-head">
-        <div><h2>Why this score</h2><p class="muted">Four independent checks, weighted and added up. Nothing hidden.</p></div>
+        <div><h2>Why this score</h2><p class="muted">Up to four checks, weighted and added up.</p></div>
         {{template "confidence" $e.ConfidenceScore}}
       </div>
       {{range $e.ConfidenceFactors}}
@@ -53,7 +53,7 @@
   <aside>
     {{if $d}}
     <div class="card panel">
-      <h2>{{if eq $e.Status "pending"}}Candidate deployment{{else}}The deploy{{end}}</h2>
+      <h2>The deploy</h2>
       <div style="display:flex;gap:.75rem;align-items:center;margin-bottom:1rem">
         {{if $d.PRAuthor}}<span class="avatar lg" style="--h:{{avatarHue $d.PRAuthor}}">{{initials $d.PRAuthor}}</span>{{else}}<span class="avatar lg unknown">?</span>{{end}}
         <div><div style="font-weight:650">{{if $d.PRAuthor}}@{{$d.PRAuthor}}{{else}}Author unknown{{end}}</div><div class="muted" style="font-size:.8rem">{{if $d.PRTeam}}{{$d.PRTeam}} · {{end}}{{$d.Source}}</div></div>
@@ -85,7 +85,7 @@
         <dt>If it continues</dt><dd>≈ {{moneyShort (monthly $a)}}/month</dd>
         <dt>Period</dt><dd>{{day $a.PeriodStart $a.Granularity}}</dd>
       </dl>
-      <p style="margin:1rem 0 0"><a class="link-quiet" href="/anomalies/{{$e.CostSnapshotID}}">See every suspect for this spike &rarr;</a></p>
+      <p style="margin:1rem 0 0"><a class="link-quiet" href="{{link "/anomalies"}}/{{$e.CostSnapshotID}}">See every suspect for this spike &rarr;</a></p>
     </div>
     {{end}}
   </aside>

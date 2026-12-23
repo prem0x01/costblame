@@ -25,10 +25,6 @@ const costHistoryLookback = 14 * 24 * time.Hour
 const (
 	blameListLimit   = 50
 	anomalyListLimit = 50
-	dashboardRecent  = 5
-	dashboardSpikes  = 6   // spike cards on the overview
-	openSpikesScan   = 500 // open spikes summed for the overview's dollar figure
-	sparkLookback    = 10 * 24 * time.Hour
 )
 
 // tab is one choice in a filter bar. Count is the number of rows behind it.
@@ -37,138 +33,6 @@ type tab struct {
 	Href   string
 	Count  int
 	Active bool
-}
-
-// dashboardData backs templates/pages/dashboard.html. Every figure is an exact
-// COUNT from the store, not derived from a truncated list.
-type dashboardData struct {
-	pageBase
-	Unblamed   int // anomalies with no candidate deploy
-	Candidates int // anomalies with candidates nobody has acted on: need a look
-	Resolved   int // edges that triggered an alert and await review
-	Confirmed  int
-	Recent     []models.BlameEdge
-	Banner     *setupBanner // shown until the required setup steps are done
-
-	// Open spikes: unreviewed, alerted, or with no suspect at all.
-	Open        []spikeCard
-	OpenCount   int
-	ExtraPerDay float64 // extra spend across every open spike, per day
-	ExtraMonth  float64 // the same, projected over 30 days if it continues
-}
-
-// spikeCard is one open spike on the overview: the spike, its best suspect and
-// its recent spend for the trend line.
-type spikeCard struct {
-	Spike    models.AnomalySummary
-	Top      *models.BlameEdge // best suspect not dismissed; nil if none
-	Suspects int
-	History  []models.CostSnapshot
-}
-
-// openStates are the spike states someone may still need to act on.
-var openStates = []models.AnomalyState{models.AnomalyStateCandidates, models.AnomalyStateResolved, models.AnomalyStateUnblamed}
-
-// openSpikes lists the open spikes, sums their extra spend and builds cards for
-// the newest few.
-func (h *Handler) openSpikes(r *http.Request) (cards []spikeCard, count int, perDay, month float64, err error) {
-	open, err := h.store.ListAnomalies(r.Context(), models.AnomalyFilter{States: openStates, Limit: openSpikesScan})
-	if err != nil {
-		return nil, 0, 0, 0, err
-	}
-	for _, a := range open {
-		d := a.DeltaUSD
-		if a.Granularity == models.GranularityHourly {
-			d *= 24
-		}
-		if d > 0 {
-			perDay += d
-			month += monthly(a.CostSnapshot)
-		}
-	}
-	for i, a := range open {
-		if i == dashboardSpikes {
-			break
-		}
-		c := spikeCard{Spike: a, Suspects: a.Edges.Total()}
-		if edges, err := h.store.BlameEdgesBySnapshot(r.Context(), a.ID); err == nil {
-			for j := range edges {
-				if edges[j].Status != models.BlameStatusDismissed {
-					c.Top = &edges[j]
-					break
-				}
-			}
-		}
-		if hist, err := h.store.CostSnapshotsByService(r.Context(), a.Service, a.PeriodStart.Add(-sparkLookback), a.PeriodEnd); err == nil {
-			c.History = withSpike(hist, a.CostSnapshot)
-		}
-		cards = append(cards, c)
-	}
-	return cards, len(open), perDay, month, nil
-}
-
-// setupBanner nudges the user towards the next setup step.
-type setupBanner struct {
-	Done, Total int
-	Steps       []int // 0..Total-1, for the progress pips
-	Label       string
-	URL         string
-	CanEdit     bool
-}
-
-// Dashboard handles GET /. Until both a cost source and a deploy source are
-// connected there's nothing real to show — send the operator to /setup
-// instead of a dashboard full of empty tables.
-func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
-	var banner *setupBanner
-	if h.setup != nil {
-		if st := h.setup.Status(r.Context()); !st.Complete() {
-			label, url := "Connect your cloud bill", "/setup/cost"
-			if st.Cost.Connected() {
-				label, url = "Connect where you deploy", "/setup/deploys"
-			}
-			banner = &setupBanner{Done: st.RequiredDone(), Total: 2, Steps: []int{0, 1}, Label: label, URL: url, CanEdit: h.canEdit(r)}
-		}
-	} else if !h.status.Ready() {
-		http.Redirect(w, r, "/setup", http.StatusFound)
-		return
-	}
-
-	anomalyCounts, err := h.store.AnomalyStateCounts(r.Context())
-	if err != nil {
-		http.Error(w, "counting anomalies", http.StatusInternalServerError)
-		return
-	}
-	edgeCounts, err := h.store.BlameStatusCounts(r.Context())
-	if err != nil {
-		http.Error(w, "counting blame edges", http.StatusInternalServerError)
-		return
-	}
-	recent, err := h.store.ListBlameEdges(r.Context(), models.BlameEdgeFilter{Statuses: models.ActiveBlameStatuses, Limit: dashboardRecent})
-	if err != nil {
-		http.Error(w, "fetching blame edges", http.StatusInternalServerError)
-		return
-	}
-
-	cards, openCount, perDay, month, err := h.openSpikes(r)
-	if err != nil {
-		http.Error(w, "fetching open spikes", http.StatusInternalServerError)
-		return
-	}
-
-	h.templates.renderPage(w, "dashboard.html", dashboardData{
-		pageBase:    h.base(r, "dashboard"),
-		Unblamed:    anomalyCounts[models.AnomalyStateUnblamed],
-		Candidates:  anomalyCounts[models.AnomalyStateCandidates],
-		Resolved:    edgeCounts[models.BlameStatusResolved],
-		Confirmed:   edgeCounts[models.BlameStatusConfirmed],
-		Recent:      recent,
-		Banner:      banner,
-		Open:        cards,
-		OpenCount:   openCount,
-		ExtraPerDay: perDay,
-		ExtraMonth:  month,
-	})
 }
 
 // blameListData backs templates/pages/blame_list.html.
@@ -222,10 +86,10 @@ func (h *Handler) BlameList(w http.ResponseWriter, r *http.Request) {
 	tabs := make([]tab, 0, len(blameTabs))
 	for _, t := range blameTabs {
 		ts, _ := models.ParseBlameStatuses(t.Value)
-		tabs = append(tabs, tab{Label: t.Label, Href: "/blame?status=" + t.Value, Count: countStatuses(counts, ts), Active: t.Value == selected})
+		tabs = append(tabs, tab{Label: t.Label, Href: h.link("/blame?status=" + t.Value), Count: countStatuses(counts, ts), Active: t.Value == selected})
 	}
 	h.templates.renderPage(w, "blame_list.html", blameListData{
-		pageBase: h.base(r, "blame"), Edges: edges, Tabs: tabs, Selected: selected, Matching: countStatuses(counts, statuses),
+		pageBase: h.base(r, "anomalies"), Edges: edges, Tabs: tabs, Selected: selected, Matching: countStatuses(counts, statuses),
 	})
 }
 
@@ -268,7 +132,7 @@ func (h *Handler) BlameDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.templates.renderPage(w, "blame_detail.html", blameDetailData{
-		pageBase: h.base(r, "blame"),
+		pageBase: h.base(r, "anomalies"),
 		Edge:     edge,
 		History:  history,
 	})
@@ -344,7 +208,7 @@ func (h *Handler) AnomalyList(w http.ResponseWriter, r *http.Request) {
 		if t.State != "" {
 			n = counts[t.State]
 		}
-		tabs = append(tabs, tab{Label: t.Label, Href: "/anomalies?state=" + t.Value, Count: n, Active: t.Value == selected})
+		tabs = append(tabs, tab{Label: t.Label, Href: h.link("/anomalies?state=" + t.Value), Count: n, Active: t.Value == selected})
 		if t.Value == selected {
 			matching = n
 		}
@@ -471,7 +335,7 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request, status mo
 	case "card":
 		h.templates.renderPartial(w, "suspect_card.html", suspectView{Edge: *edge, Rank: atoiDefault(r.FormValue("rank"), 0)})
 	case "refresh":
-		// The overview's figures all move with one verdict: reload it.
+		// The home page's figures all move with one verdict: reload it.
 		w.Header().Set("HX-Refresh", "true")
 		w.WriteHeader(http.StatusNoContent)
 	default:

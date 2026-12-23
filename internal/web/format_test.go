@@ -155,7 +155,7 @@ func TestWithSpikeAndBaseline(t *testing.T) {
 	if b, ok := baseline(pts, spike); !ok || b != 100 {
 		t.Errorf("baseline = %v %v, want 100", b, ok)
 	}
-	if niceCeil(433) != 500 || niceCeil(120) != 200 || niceCeil(0.3) != 0.5 {
-		t.Errorf("niceCeil: %v %v %v", niceCeil(433), niceCeil(120), niceCeil(0.3))
+	if niceMax(433, 3) != 450 || niceMax(2900, 3) != 3000 || niceMax(0, 3) != 3 {
+		t.Errorf("niceMax: %v %v %v", niceMax(433, 3), niceMax(2900, 3), niceMax(0, 3))
 	}
 }

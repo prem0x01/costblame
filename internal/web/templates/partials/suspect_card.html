@@ -5,7 +5,7 @@
   <div class="suspect-main">
     <div class="suspect-title">
       {{if eq .Rank 0}}{{if ne $e.Status "dismissed"}}<span class="badge badge-rank">Most likely</span>{{end}}{{end}}
-      <a href="/blame/{{$e.ID}}">{{deployTitle $d}}</a>
+      <a href="{{link "/blame"}}/{{$e.ID}}">{{deployTitle $d}}</a>
     </div>
     <div class="suspect-meta">
       {{if $d}}
@@ -27,11 +27,11 @@
     {{end}}
   </div>
   <div class="suspect-foot">
-    <span>{{if $e.ReviewedBy}}{{statusLabel $e.Status}} by {{$e.ReviewedBy}}{{with $e.ReviewedAt}} · {{ago .}}{{end}}{{else}}<a class="link-quiet" href="/blame/{{$e.ID}}">Why this score &rarr;</a>{{end}}</span>
+    <span>{{if $e.ReviewedBy}}{{statusLabel $e.Status}} by {{$e.ReviewedBy}}{{with $e.ReviewedAt}} · {{ago .}}{{end}}{{else}}<a class="link-quiet" href="{{link "/blame"}}/{{$e.ID}}">Why this score &rarr;</a>{{end}}</span>
     {{if or (eq $e.Status "pending") (eq $e.Status "resolved")}}
     <div class="actions">
-      <button class="btn btn-confirm" hx-post="/blame/{{$e.ID}}/confirm" hx-vals='{"view":"card","rank":"{{.Rank}}"}' hx-target="#suspect-{{$e.ID}}" hx-swap="outerHTML swap:120ms settle:250ms">Confirm cause</button>
-      <button class="btn btn-dismiss" hx-post="/blame/{{$e.ID}}/dismiss" hx-vals='{"view":"card","rank":"{{.Rank}}"}' hx-target="#suspect-{{$e.ID}}" hx-swap="outerHTML swap:120ms settle:250ms">Not this one</button>
+      <button class="btn btn-confirm" hx-post="{{link "/blame"}}/{{$e.ID}}/confirm" hx-vals='{"view":"card","rank":"{{.Rank}}"}' hx-target="#suspect-{{$e.ID}}" hx-swap="outerHTML swap:120ms settle:250ms">Confirm cause</button>
+      <button class="btn btn-dismiss" hx-post="{{link "/blame"}}/{{$e.ID}}/dismiss" hx-vals='{"view":"card","rank":"{{.Rank}}"}' hx-target="#suspect-{{$e.ID}}" hx-swap="outerHTML swap:120ms settle:250ms">Not this one</button>
     </div>
     {{end}}
   </div>

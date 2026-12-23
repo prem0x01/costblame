@@ -1,23 +1,44 @@
 {{define "content"}}
 <div class="page-head">
-  <h1>You're all set</h1>
-  <p class="page-subtitle">costblame is watching your cloud bill and your deploys.</p>
+  <div>
+    <h1>You're all set</h1>
+    <p class="page-subtitle">costblame is watching your cloud bill and your deploys.</p>
+  </div>
+  <a class="btn btn-solid" href="/">Go to Home &rarr;</a>
 </div>
-{{template "setup_stepper" .}}
 
-<section class="card step-card">
-  <ul class="checklist">
-    <li class="ok"><span>&#10003;</span> Cloud bill connected{{if not .Live.Cost.LastSuccess.IsZero}} <span class="muted">— last checked {{when .Live.Cost.LastSuccess}}</span>{{end}}</li>
-    <li class="ok"><span>&#10003;</span> Deploys connected <span class="muted">— {{range $i, $s := .Live.Sources}}{{if $s.Connected}}{{$s.Name}} {{end}}{{end}}</span></li>
-    <li class="{{if .Live.SlackConfigured}}ok{{else}}off{{end}}"><span>{{if .Live.SlackConfigured}}&#10003;{{else}}&ndash;{{end}}</span> Slack alerts {{if .Live.SlackConfigured}}on{{else}}<a href="/setup/extras">add</a>{{end}}</li>
-    <li class="{{if ne .Live.Narrative "template"}}ok{{else}}off{{end}}"><span>{{if ne .Live.Narrative "template"}}&#10003;{{else}}&ndash;{{end}}</span> AI explanations {{if ne .Live.Narrative "template"}}({{.Live.Narrative}}){{else}}<a href="/setup/extras">add</a>{{end}}</li>
-  </ul>
-  <h3>What happens now</h3>
-  <ol class="instructions">
-    <li>costblame checks your bill every 15 minutes and flags services whose spend jumps well above their normal level. A service needs about a week of history before it can be flagged.</li>
-    <li>For each spike it lists the deploys that landed just before it, ranked by how likely they are to be the cause.</li>
-    <li>Review them on the dashboard and confirm or dismiss. That teaches costblame which deploys to trust.</li>
-  </ol>
-  <div class="step-foot"><a class="btn-primary btn-link-solid" href="/">Go to the dashboard &rarr;</a></div>
-</section>
+<div class="wizard-page">
+<div class="tools">
+  <div class="card tool">
+    <div class="tool-main"><h3>Cloud bill <span class="pill pill-done">Connected</span></h3>
+    <p class="muted">AWS Cost Explorer, last checked {{ago .Live.Cost.LastSuccess}}{{if .Live.PollInterval}}, then every {{until .Live.PollInterval}}{{end}}</p></div>
+    <a class="btn" href="/setup/cost">Manage</a>
+  </div>
+  {{range .Cards}}{{if .Status.Enabled}}
+  <div class="card tool">
+    <div class="tool-main"><h3>{{.Title}} {{if .Status.Connected}}<span class="pill pill-done">Connected</span>{{else}}<span class="pill pill-pending">Waiting for first event</span>{{end}}</h3>
+    <p class="muted">{{if .NeedsDetail}}<strong class="warn-ink">Can't trigger alerts yet:</strong> costblame doesn't know which services these deploys change.{{else if .Status.Connected}}Last event {{ago .Status.LastDelivery}}{{end}}</p></div>
+    <a class="btn{{if .NeedsDetail}} btn-solid{{end}}" href="/setup/deploys/{{.Name}}">{{if .NeedsDetail}}Fix this{{else}}Manage{{end}}</a>
+  </div>
+  {{end}}{{end}}
+  <div class="card tool">
+    <div class="tool-main"><h3>Slack alerts {{if .Live.SlackConfigured}}<span class="pill pill-done">On</span>{{else}}<span class="pill pill-neutral">Optional</span>{{end}}</h3>
+    <p class="muted">A message when costblame is confident which deploy caused a spike.</p></div>
+    <a class="btn" href="/setup/extras">{{if .Live.SlackConfigured}}Manage{{else}}Add{{end}}</a>
+  </div>
+  <div class="card tool">
+    <div class="tool-main"><h3>AI explanations {{if ne .Live.Narrative "template"}}<span class="pill pill-done">{{.Live.Narrative}}</span>{{else}}<span class="pill pill-neutral">Optional</span>{{end}}</h3>
+    <p class="muted">Spikes explained in a short written note instead of a fixed sentence.</p></div>
+    <a class="btn" href="/setup/extras">{{if ne .Live.Narrative "template"}}Manage{{else}}Add{{end}}</a>
+  </div>
+</div>
+<p class="more-link"><a class="link-quiet" href="/setup/deploys">Connect another deploy tool &rarr;</a></p>
+
+<h2 class="wizard-title">What happens now</h2>
+<ol class="steps-plain">
+  <li>costblame keeps checking your bill. A service needs about a week of spend before it can be flagged.</li>
+  <li>When one jumps, it appears on Home with the deploys most likely behind it.</li>
+  <li>You confirm the right one or rule it out. The <a class="plain" href="/guide">Guide</a> walks through it.</li>
+</ol>
+</div>
 {{end}}

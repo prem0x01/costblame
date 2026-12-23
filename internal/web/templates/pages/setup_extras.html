@@ -1,12 +1,10 @@
 {{define "content"}}
 <div class="page-head">
-  <h1>Set up costblame</h1>
-  <p class="page-subtitle">Optional extras. costblame works without them.</p>
+  <h1>Alerts &amp; AI</h1>
+  <p class="page-subtitle">Both are optional. costblame works without them.</p>
 </div>
-{{template "setup_stepper" .}}
 
 <section class="card step-card">
-  <h2>Alerts &amp; AI <span class="muted">(optional)</span></h2>
   {{if .Notice}}<div class="form-ok" role="status">{{.Notice}}</div>{{end}}
   {{if .TestOK}}<div class="form-ok" role="status">{{.TestOK}}</div>{{end}}
   {{if .Error}}<div class="form-error" role="alert">{{.Error}}</div>{{end}}
@@ -14,7 +12,7 @@
   <details class="source" open>
     <summary><span class="source-title">Slack alerts</span>
       {{if .Slack.Configured}}<span class="pill pill-done">On</span>{{else}}<span class="pill pill-neutral">Off</span>{{end}}</summary>
-    <p class="muted">Get a message in a channel when costblame is confident which deploy caused a spike. Without Slack, everything is still in the dashboard.</p>
+    <p class="muted">Get a message in a channel when costblame is confident which deploy caused a spike. Without Slack, everything still shows up on Home.</p>
     {{if .Slack.Locked}}<p class="muted">Set by your config file or environment.</p>
     {{else if .CanEdit}}
     <details class="more"><summary>How do I get a bot token?</summary>
@@ -26,7 +24,7 @@
     </details>
     <form method="post" action="/admin/setup/slack" class="stack narrow" hx-boost="false" data-busy="Sending test message…">
       <label>Bot token
-        <input type="password" name="bot_token" autocomplete="new-password" placeholder="{{if .Slack.View.SecretSet.bot_token}}•••• saved — leave blank to keep{{else}}xoxb-…{{end}}">
+        <input type="password" name="bot_token" autocomplete="new-password" placeholder="{{if .Slack.View.SecretSet.bot_token}}Saved. Leave blank to keep it{{else}}xoxb-…{{end}}">
       </label>
       <label>Channel
         <input type="text" name="channel" value="{{.Slack.Channel}}" placeholder="#cloud-costs" autocomplete="off" required>
@@ -37,10 +35,10 @@
     {{else}}<p class="muted">Ask an administrator to set this up.</p>{{end}}
   </details>
 
-  <details class="source" {{if .Preview}}open{{end}}>
+  <details class="source" {{if or .Preview .LLM.Configured}}open{{end}}>
     <summary><span class="source-title">AI-written explanations</span>
       {{if .LLM.Configured}}<span class="pill pill-done">{{.Live.Narrative}}</span>{{else}}<span class="pill pill-neutral">Plain templates</span>{{end}}</summary>
-    <p class="muted">Without this, each blame is explained with a fixed sentence. With an AI provider it reads like a short note from a colleague.</p>
+    <p class="muted">Without this, each spike is explained with a fixed sentence. With an AI provider it reads like a short note from a colleague.</p>
     {{if .LLM.Locked}}<p class="muted">Set by your config file or environment.</p>
     {{else if .CanEdit}}
     <form method="post" action="/admin/setup/llm" class="stack narrow" hx-boost="false" data-busy="Asking the AI for a sample… (up to 30 seconds)">
@@ -52,7 +50,7 @@
         </select>
       </label>
       <label>API key
-        <input type="password" name="api_key" autocomplete="new-password" placeholder="{{if .LLM.View.SecretSet.api_key}}•••• saved — leave blank to keep{{end}}">
+        <input type="password" name="api_key" autocomplete="new-password" placeholder="{{if .LLM.View.SecretSet.api_key}}Saved. Leave blank to keep it{{end}}">
         <span class="hint">Not needed for Ollama.</span>
       </label>
       <label>Model <span class="hint">(optional)</span>
@@ -70,7 +68,7 @@
 
   <div class="step-foot">
     <a class="btn-link" href="{{if .Live.Complete}}/setup/done{{else}}/setup{{end}}">&larr; Back</a>
-    <a class="btn-primary btn-link-solid" href="/">Go to the dashboard &rarr;</a>
+    <a class="btn-primary btn-link-solid" href="/">Go to Home &rarr;</a>
   </div>
 </section>
 {{end}}

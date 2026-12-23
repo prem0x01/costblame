@@ -22,6 +22,7 @@ import (
 	"github.com/prem0x01/costblame/internal/auth"
 	"github.com/prem0x01/costblame/internal/collect"
 	"github.com/prem0x01/costblame/internal/config"
+	"github.com/prem0x01/costblame/internal/demo"
 	"github.com/prem0x01/costblame/internal/live"
 	"github.com/prem0x01/costblame/internal/settings"
 	"github.com/prem0x01/costblame/internal/store/sqlite"
@@ -79,7 +80,7 @@ func newSetupStack(t *testing.T, base *config.Config) *setupStack {
 	t.Cleanup(cancel)
 	must(t, mgr.Start(ctx))
 
-	ui := web.New(store, web.SystemStatus{}, web.WithAuth(svc, false), web.WithSetup(mgr, set))
+	ui := web.New(store, web.SystemStatus{}, web.WithAuth(svc, false), web.WithSetup(mgr, set), web.WithDemo(demo.New()))
 	s := api.New("", apiToken, store, nil, ui, api.WithAuth(svc, false), api.WithWebhooks(mgr.Webhooks()))
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
@@ -113,7 +114,7 @@ func (s *setupStack) webhook(source, event, secret string, body []byte) int {
 var secretRE = regexp.MustCompile(`id="sec-github" value="([0-9a-f]+)"`)
 
 func (s *setupStack) githubSecret(admin *http.Client) string {
-	_, body := s.do(admin, "GET", "/setup/deploys?open=github", nil, nil)
+	_, body := s.do(admin, "GET", "/setup/deploys/github", nil, nil)
 	m := secretRE.FindStringSubmatch(body)
 	if m == nil {
 		s.t.Fatalf("no webhook secret on the page:\n%s", body)
@@ -149,11 +150,11 @@ func TestSetup_TheWholeJourney(t *testing.T) {
 	s := newSetupStack(t, nil)
 	admin := s.setup()
 
-	// Dashboard shows where we are instead of redirecting.
+	// Home shows where we are instead of redirecting.
 	resp, body := s.do(admin, "GET", "/", nil, nil)
 	wantStatus(t, "dashboard", resp, 200)
 	if !strings.Contains(body, "0 of 2 done") || !strings.Contains(body, "Connect your cloud bill") {
-		t.Error("the dashboard banner does not point at step 1")
+		t.Error("the home guide does not point at step 1")
 	}
 
 	// Step 1: a failing connection explains itself and blocks Next.
@@ -189,13 +190,13 @@ func TestSetup_TheWholeJourney(t *testing.T) {
 	resp, _ = s.do(admin, "POST", "/admin/setup/deploys/github/connect", url.Values{}, nil)
 	wantStatus(t, "connect github", resp, 303)
 	secret := s.githubSecret(admin)
-	_, body = s.do(admin, "GET", "/setup/deploys?open=github", nil, nil)
+	_, body = s.do(admin, "GET", "/setup/deploys/github", nil, nil)
 	for _, want := range []string{"/webhooks/github", "Waiting for the first event", "Workflow runs"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the GitHub card is missing %q", want)
 		}
 	}
-	if !strings.Contains(body, "Add a GitHub access token") || strings.Contains(body, "sources.github") || strings.Contains(body, "service_map rule") {
+	if !strings.Contains(body, "Create a fine-grained token") || strings.Contains(body, "sources.github") || strings.Contains(body, "service_map rule") {
 		t.Error("the GitHub hint is missing or is written for the log instead of for a person")
 	}
 	if !strings.Contains(body, "only works on your own machine") && !strings.Contains(body, "private address") {
@@ -319,17 +320,28 @@ func TestSetup_MembersNeverSeeWebhookSecrets(t *testing.T) {
 	resp, _ := s.do(admin, "POST", "/admin/setup/deploys/github/connect", url.Values{}, nil)
 	wantStatus(t, "connect github", resp, 303)
 	secret := s.githubSecret(admin)
+	// The ArgoCD page also embeds its token in a command to copy.
+	resp, _ = s.do(admin, "POST", "/admin/setup/deploys/argocd/connect", url.Values{}, nil)
+	wantStatus(t, "connect argocd", resp, 303)
+	argo, err := s.set.Get(context.Background(), config.SecArgoCD)
+	must(t, err)
+	if _, body := s.do(admin, "GET", "/setup/deploys/argocd", nil, nil); argo.Values["token"] == "" || strings.Count(body, argo.Values["token"]) < 2 {
+		t.Error("the administrator is not shown the ArgoCD token and the command that stores it")
+	}
 
 	s.addMember(admin)
 	member, _ := s.login("mia", memberPass)
-	for _, p := range []string{"/setup/deploys", "/setup/deploys?open=github", "/setup/deploys/github/status"} {
+	if _, body := s.do(member, "GET", "/setup/deploys/argocd", nil, nil); strings.Contains(body, argo.Values["token"]) {
+		t.Error("a member is sent the ArgoCD token")
+	}
+	for _, p := range []string{"/setup/deploys", "/setup/deploys/github", "/setup/deploys/github/status"} {
 		resp, body := s.do(member, "GET", p, nil, nil)
 		wantStatus(t, "member GET "+p, resp, 200)
 		if strings.Contains(body, secret) {
 			t.Errorf("member GET %s contains the webhook secret", p)
 		}
 	}
-	_, body := s.do(member, "GET", "/setup/deploys?open=github", nil, nil)
+	_, body := s.do(member, "GET", "/setup/deploys/github", nil, nil)
 	if !strings.Contains(body, "only administrators can see it") {
 		t.Errorf("member page does not say where the secret went:\n%s", body)
 	}
@@ -384,7 +396,7 @@ func TestSetup_SecretsAreNeverShownAgain(t *testing.T) {
 	}
 
 	secrets := []string{slackTok, llmKey, ghTok, awsKey, awsSec}
-	for _, p := range []string{"/setup/cost", "/setup/deploys", "/setup/deploys?open=github", "/setup/extras", "/setup/done", "/admin/audit", "/admin/users", "/"} {
+	for _, p := range []string{"/setup/cost", "/setup/deploys", "/setup/deploys/github", "/setup/extras", "/setup/done", "/admin/audit", "/admin/users", "/"} {
 		_, page := s.do(admin, "GET", p, nil, nil)
 		for _, sec := range secrets {
 			if strings.Contains(page, sec) {

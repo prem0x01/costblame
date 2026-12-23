@@ -1,9 +1,9 @@
 {{define "setup_stepper"}}
 <ol class="stepper" aria-label="Setup progress">
   {{range .Nav}}
-  <li class="stepper-item {{.State}}">
+  <li class="stepper-item {{.State}}{{if .Done}} is-done{{end}}">
     <a href="{{.URL}}" {{if eq .State "current"}}aria-current="step"{{end}}>
-      <span class="stepper-dot">{{if eq .State "done"}}&#10003;{{else}}{{.Num}}{{end}}</span>
+      <span class="step-num">{{if .Done}}&#10003;{{else}}{{.Num}}{{end}}</span>
       <span class="stepper-label">{{.Label}}</span>
     </a>
   </li>

@@ -359,3 +359,36 @@ func evidence(f models.ConfidenceFactor) string {
 	}
 	return r
 }
+
+// pageTitle names a page for the browser tab.
+func pageTitle(active string) string {
+	switch active {
+	case "anomalies":
+		return "Spikes"
+	case "deploys":
+		return "Deploys"
+	case "setup":
+		return "Setup"
+	case "guide":
+		return "Guide"
+	case "users":
+		return "Users"
+	case "audit":
+		return "Audit log"
+	case "account":
+		return "Your account"
+	}
+	return "Home"
+}
+
+// until is a duration for a sentence: "15 minutes", "6 hours".
+func until(d time.Duration) string {
+	n, unit := int(d.Round(time.Minute).Minutes()), "minute"
+	if n >= 60 && n%60 == 0 {
+		n, unit = n/60, "hour"
+	}
+	if n == 1 {
+		return "1 " + unit
+	}
+	return fmt.Sprintf("%d %ss", n, unit)
+}

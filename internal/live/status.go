@@ -39,7 +39,8 @@ func (s SourceStatus) Connected() bool { return s.Enabled && s.HasDelivery }
 type Status struct {
 	Cost            CostStatus
 	Sources         []SourceStatus
-	Narrative       string // "template" or the LLM provider
+	PollInterval    time.Duration // how often the bill is checked
+	Narrative       string        // "template" or the LLM provider
 	SlackConfigured bool
 	Problems        map[string]string   // section -> why it could not start
 	Unreadable      map[string][]string // section -> secrets that must be entered again
@@ -99,6 +100,9 @@ func (m *Manager) Status(ctx context.Context) Status {
 		Problems: m.problems, Unreadable: m.unreadable}
 	m.stMu.RUnlock()
 
+	if cur != nil {
+		st.PollInterval = cur.Cost.PollInterval
+	}
 	enabled := (*m.hooks.Load())
 	for _, name := range SourceNames {
 		s := SourceStatus{Name: name}
@@ -198,9 +202,9 @@ func (m *Manager) TestSlack(ctx context.Context) error {
 func sourceHints(name string, cfg config.SourcesConfig, sm *correlate.ServiceMap) []string {
 	switch {
 	case name == "github" && cfg.GitHub.Token == "" && !sm.HasRepoRules():
-		return []string{"Add a GitHub access token (under \"Optional\" below). Without one costblame can't see which files a deploy changed, so it can't tell which service it affected and won't alert on it."}
+		return []string{"Add a GitHub access token (step 2 below). Without one costblame can't see which files a deploy changed, so it can't tell which service it affected and won't alert on it."}
 	case name == "gitlab" && cfg.GitLab.Token == "" && !sm.HasRepoRules():
-		return []string{"Add a GitLab access token with read_api scope (under \"Optional\" below). Without one costblame can't see which files a deploy changed, so it can't tell which service it affected and won't alert on it."}
+		return []string{"Add a GitLab access token with read_api scope (step 2 below). Without one costblame can't see which files a deploy changed, so it can't tell which service it affected and won't alert on it."}
 	case name == "argocd" && !sm.HasRepoRules():
 		return []string{"ArgoCD events don't say which files changed, so costblame needs to be told which service each application belongs to. Add a correlation.service_map entry in the config file; until then these deploys are listed as candidates but won't trigger alerts."}
 	}

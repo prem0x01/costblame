@@ -1,33 +1,29 @@
 {{define "content"}}
 {{$a := .Anomaly}}
-<div class="crumbs"><a href="/anomalies">Spikes</a><span>/</span><span>{{$a.Service}}</span></div>
+<div class="crumbs"><a href="{{link "/anomalies"}}">Spikes</a><span>/</span><span>{{$a.Service}}</span></div>
 <div class="page-head">
   <div>
-    <h1 style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap"><span class="sev sev-{{severity $a}}"></span>{{$a.Service}} {{template "state_badge.html" .State}}</h1>
-    <p class="page-subtitle">Spend spiked on {{day $a.PeriodStart $a.Granularity}}{{if $a.Region}} in {{$a.Region}}{{end}}. {{if .Edges}}{{len .Edges}} deploy{{if gt (len .Edges) 1}}s{{end}} landed close enough to suspect.{{else}}No deploy landed close enough to suspect.{{end}}</p>
+    <h1 class="with-badge">{{$a.Service}} {{template "state_badge.html" .State}}</h1>
+    <p class="page-subtitle lead">It cost <strong class="up">{{money $a.DeltaUSD}} more than the {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}} before</strong> on {{day $a.PeriodStart $a.Granularity}}. {{if .Edges}}{{len .Edges}} deploy{{if gt (len .Edges) 1}}s{{end}} landed close enough to suspect.{{else if .Status.HasDeploySource}}No deploy landed close enough to suspect.{{end}}</p>
   </div>
 </div>
 
+<h2 class="part">What happened</h2>
 <div class="card hero-figures">
+  <div>
+    <div class="label">Spend that {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}}</div>
+    <div class="value">{{money $a.AmountUSD}}</div>
+    <div class="sub">{{money $a.PrevAmountUSD}} the {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}} before{{if .Baseline}}, normally about {{money .Baseline}}{{end}}</div>
+  </div>
   <div>
     <div class="label">Extra spend</div>
     <div class="value up">{{signedMoney $a.DeltaUSD}}<small>{{per $a.Granularity}}</small></div>
-    <div class="sub">{{signedPct $a.DeltaPct}} on normal</div>
+    <div class="sub">{{signedPct $a.DeltaPct}}</div>
   </div>
   <div>
     <div class="label">If it continues</div>
     <div class="value">≈ {{moneyShort (monthly $a)}}<small>/month</small></div>
     <div class="sub">projected over 30 days</div>
-  </div>
-  <div>
-    <div class="label">Spend that {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}}</div>
-    <div class="value">{{money $a.AmountUSD}}</div>
-    <div class="sub">was {{money $a.PrevAmountUSD}}{{if .Baseline}} · normal ≈ {{money .Baseline}}{{end}}</div>
-  </div>
-  <div>
-    <div class="label">How unusual</div>
-    <div class="value">{{printf "%.1f" $a.AnomalyScore}}<small>×</small></div>
-    <div class="sub">its usual day-to-day swing</div>
   </div>
 </div>
 
@@ -41,29 +37,36 @@
       {{if .Edges}}<span><i class="l-deploy"></i>Suspect deploy</span>{{end}}
     </div>
   </div>
-  {{costChart .History $a .Edges}}
+  <div class="chart-scroll">{{costChart .History $a .Edges}}</div>
 </div>
 
 <section class="section">
-  <div class="section-head">
-    <div>
-      <h2>Candidate deploys</h2>
-      {{if .Edges}}<p class="muted">Ranked by confidence. {{if .Counts.Pending}}{{.Counts.Pending}} still need a decision. {{end}}Confirm the one that caused this; dismiss the rest. Your answers sharpen future matches.</p>{{end}}
-    </div>
-  </div>
-  {{if not .Edges}}
+  <h2 class="part">What probably caused it</h2>
+  {{if and (not .Edges) (not .Status.HasDeploySource)}}
     <div class="empty-state">
-      <p>No candidate deploys</p>
-      <p class="muted">No deploy in the 72 hours before this spike looked related. Either nothing shipped, deploys aren't reaching costblame (check <a class="plain" href="/setup">Integrations</a>), or the change wasn't tied to this service. A deploy needs to touch the service to rank well.</p>
+      <p>costblame doesn't know where you deploy yet</p>
+      <p class="muted">Connect GitHub, GitLab or ArgoCD, and it can name the deploys behind spikes like this one.</p>
+      <p><a class="btn btn-solid" href="/setup/deploys">Connect deploys &rarr;</a></p>
+    </div>
+  {{else if not .Edges}}
+    <div class="empty-state">
+      <p>No suspects</p>
+      <p class="muted">costblame found no related deploy in the 72 hours before this spike. Usually one of these is why:</p>
+      <ul class="reasons">
+        <li>Nothing shipped, and usage or traffic went up instead.</li>
+        <li>Something shipped but costblame wasn't told. <a class="plain" href="{{link "/deploys"}}">Check your deploys</a></li>
+        <li>A change was made by hand in the AWS console.</li>
+      </ul>
     </div>
   {{else}}
+    <p class="part-help">{{if .Counts.Pending}}{{.Counts.Pending}} still need{{if eq .Counts.Pending 1}}s{{end}} a decision. {{end}}Most likely first. Confirm the deploy that caused this and rule out the rest.</p>
     <div class="suspects">
       {{range .Suspects}}{{template "suspect_card.html" .}}{{end}}
     </div>
     {{if .NoPRData}}
     <div class="hint-bar">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v5M12 8v.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
-      <span>These deploys have no pull request or author yet. <a href="/setup/deploys">Add a GitHub token</a> to see who shipped what and which files changed.</span>
+      <span>These deploys have no pull request or author yet. <a href="/setup/deploys">Add an access token</a> to see who shipped what and which files changed.</span>
     </div>
     {{end}}
   {{end}}

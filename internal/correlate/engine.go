@@ -137,7 +137,7 @@ func (e *Engine) Run(ctx context.Context) {
 }
 
 // RunOnce runs a single correlation cycle and returns. Run calls it on a timer;
-// the demo command calls it once after seeding data.
+// the demo workspace calls it once after seeding data.
 func (e *Engine) RunOnce(ctx context.Context) error { return e.correlateNew(ctx) }
 
 // correlateNew runs one cycle: re-score recent anomalies, score new ones, then

@@ -143,7 +143,7 @@ func TestAnomalies_StateFilterAndTabCounts(t *testing.T) {
 		t.Errorf("unknown state: status = %d, want 400", code)
 	}
 	code, body := get(t, srv.URL+"/anomalies?state=confirmed")
-	if code != http.StatusOK || !strings.Contains(body, "No anomalies are confirmed") {
+	if code != http.StatusOK || !strings.Contains(body, "No spikes with this status") {
 		t.Errorf("an empty filter should explain itself (status %d)", code)
 	}
 }
@@ -159,7 +159,7 @@ func TestAnomalyDetail_ListsEveryCandidateRankedWithActions(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d\n%s", code, body)
 	}
-	for _, want := range []string{"Amazon Simple Storage Service", "Candidate deploys", "@alice", "@carol", "@dave", "2 still need a decision"} {
+	for _, want := range []string{"Amazon Simple Storage Service", "What probably caused it", "@alice", "@carol", "@dave", "2 still need a decision"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("detail page is missing %q", want)
 		}
@@ -185,7 +185,7 @@ func TestAnomalyDetail_NoCandidatesExplainsWhy(t *testing.T) {
 	snap := seedAnomaly(t, store, "AWS Lambda", 0)
 
 	code, body := get(t, srv.URL+"/anomalies/"+snap.ID.String())
-	if code != http.StatusOK || !strings.Contains(body, "No candidate deploys") || !strings.Contains(body, "badge-state-unblamed") {
+	if code != http.StatusOK || !strings.Contains(body, "No suspects") || !strings.Contains(body, "badge-state-unblamed") {
 		t.Errorf("status=%d; an anomaly with no candidates should say so\n%s", code, body)
 	}
 }
@@ -280,7 +280,7 @@ func TestBlameDetail_PendingEdgeOffersActionsAndLinksToTheAnomaly(t *testing.T) 
 	if !strings.Contains(body, "/blame/"+e.ID.String()+"/confirm") {
 		t.Error("a pending edge's page must offer Confirm")
 	}
-	if !strings.Contains(body, "/anomalies/"+snap.ID.String()) || !strings.Contains(body, "Candidate deployment") {
+	if !strings.Contains(body, "/anomalies/"+snap.ID.String()) || !strings.Contains(body, "Suspected of causing the") {
 		t.Error("the page should link to the anomaly and call a pending edge a candidate")
 	}
 }

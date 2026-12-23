@@ -2,42 +2,43 @@
 <div class="page-head">
   <div>
     <h1>Spikes</h1>
-    <p class="page-subtitle">Every jump in spend costblame has flagged, and where each one stands.</p>
+    <p class="page-subtitle">Days when a service cost far more than normal. Open one to see what probably caused it.</p>
   </div>
+  {{if .Anomalies}}<a class="btn" href="{{link "/blame"}}">See every suspect</a>{{end}}
 </div>
 
-{{template "filter_tabs.html" .Tabs}}
+{{if or .Anomalies (ne .Selected "all")}}{{template "filter_tabs.html" .Tabs}}{{end}}
 
 {{if not .Anomalies}}
   <div class="empty-state">
     {{if eq .Selected "all"}}
       <p>No spikes yet</p>
       {{if not .Status.HasCostSource}}
-        <p class="muted">costblame isn't reading your cloud bill yet, so nothing is being checked. <a class="plain" href="/setup">Connect it &rarr;</a></p>
+        <p class="muted">costblame can't read your cloud bill yet, so nothing is being checked.</p>
+        <p><a class="btn btn-solid" href="/setup/cost">Connect your cloud bill &rarr;</a></p>
       {{else}}
         <p class="muted">Spend has stayed within its normal range so far. A spike shows up here as soon as one is detected.</p>
       {{end}}
     {{else}}
-      <p>No anomalies are {{.Selected}}</p>
-      <p class="muted"><a class="plain" href="/anomalies?state=all">Show all spikes &rarr;</a></p>
+      <p>No spikes with this status</p>
+      <p class="muted"><a class="plain" href="{{link "/anomalies"}}?state=all">Show all spikes &rarr;</a></p>
     {{end}}
   </div>
 {{else}}
 <div class="table-wrap">
 <table>
   <thead>
-    <tr><th>Service</th><th class="right">Extra spend</th><th class="right">Spend</th><th>Day</th><th>Status</th><th>Suspects</th><th>Best match</th></tr>
+    <tr><th>Service</th><th>Day</th><th class="right">Extra spend</th><th>Suspects</th><th>Best match</th><th>Status</th></tr>
   </thead>
   <tbody>
     {{range .Anomalies}}
     <tr>
-      <td><span style="display:flex;align-items:center;gap:.55rem"><span class="sev sev-{{severity .CostSnapshot}}"></span><a class="cell-title" href="/anomalies/{{.ID}}">{{.Service}}</a></span></td>
-      <td class="right num"><span class="up" style="font-weight:650">{{signedMoney .DeltaUSD}}</span><span class="muted">{{per .Granularity}}</span><span class="cell-sub">{{signedPct .DeltaPct}}</span></td>
-      <td class="right num">{{money .AmountUSD}}<span class="cell-sub">was {{money .PrevAmountUSD}}</span></td>
+      <td><span style="display:flex;align-items:center;gap:.55rem"><span class="sev sev-{{severity .CostSnapshot}}"></span><a class="cell-title" href="{{link "/anomalies"}}/{{.ID}}">{{.Service}}</a></span></td>
       <td class="nowrap">{{day .PeriodStart .Granularity}}</td>
-      <td>{{template "state_badge.html" .State}}</td>
+      <td class="right num"><span class="up" style="font-weight:650">{{signedMoney .DeltaUSD}}</span><span class="muted">{{per .Granularity}}</span><span class="cell-sub">{{money .PrevAmountUSD}} &rarr; {{money .AmountUSD}}</span></td>
       <td class="num">{{if .Edges.Total}}{{.Edges.Total}}{{if .Edges.Pending}} <span class="muted">({{.Edges.Pending}} pending)</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
       <td class="score">{{if .Edges.Total}}{{template "confidence" .TopScore}}{{else}}<span class="muted">&mdash;</span>{{end}}</td>
+      <td>{{template "state_badge.html" .State}}</td>
     </tr>
     {{end}}
   </tbody>

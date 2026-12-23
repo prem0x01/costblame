@@ -1,0 +1,160 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Set up costblame</h1>
+  <p class="page-subtitle">Two connections: your cloud bill, then where you deploy.</p>
+</div>
+{{template "setup_stepper" .}}
+
+{{$c := .Card}}
+<div class="wizard-page">
+  <h2 class="wizard-title">{{if not $c.Status.Connected}}Connect {{end}}{{$c.Title}}</h2>
+
+  {{if .Notice}}<div class="form-ok" role="status">{{.Notice}}</div>{{end}}
+  {{if $c.Problem}}<div class="form-error" role="alert">{{$c.Problem}}</div>{{end}}
+
+  {{if $c.Locked}}
+    <p class="muted">{{$c.Title}} is set by your config file or environment, so it can't be changed here.</p>
+    {{if $c.Status.Enabled}}{{template "setup_source_status.html" (dict "Source" $c.Status)}}{{end}}
+  {{else if not $c.Status.Enabled}}
+    {{if .CanEdit}}
+    <p class="wizard-lead">costblame will create a secret, then show you exactly what to paste into {{$c.Title}}.</p>
+    <form method="post" action="/admin/setup/deploys/{{$c.Name}}/connect" hx-boost="false"><button type="submit" class="btn btn-solid">Start &rarr;</button></form>
+    {{else}}<p class="muted">Ask an administrator to connect this.</p>{{end}}
+  {{else}}
+
+  {{template "setup_source_status.html" (dict "Source" $c.Status)}}
+
+  {{if not $c.Status.Connected}}
+    {{if $c.Unreachable}}
+    <div class="notice warn" role="note"><div>
+      <strong>{{$c.Title}} can't reach this address.</strong> {{$c.URLWarning}} To try it from your machine, run a tunnel, then open costblame again at the address it prints:
+      {{template "code" (dict "ID" "tunnel" "Text" (printf "cloudflared tunnel --url http://localhost:%s" $c.Port))}}
+    </div></div>
+    {{else if $c.URLWarning}}<div class="notice warn" role="note"><div>{{$c.URLWarning}}</div></div>{{end}}
+  {{end}}
+
+  <div class="tasks">
+  {{if eq $c.Name "github"}}
+    <section class="task{{if $c.Status.Connected}} done{{end}}">
+      <span class="step-num">{{if $c.Status.Connected}}&#10003;{{else}}1{{end}}</span>
+      <div class="task-body">
+        <h3>Add a webhook in GitHub</h3>
+        {{if $c.Status.Connected}}<details class="more"><summary>Done. Show the settings</summary>{{end}}
+        <p>Open your repository (or your organization, to cover every repository) and go to <strong>Settings → Webhooks → Add webhook</strong>. Fill in:</p>
+        <dl class="fields">
+          <dt>Payload URL</dt><dd>{{template "copyrow" (dict "ID" "url-github" "Text" $c.WebhookURL "Label" "Payload URL")}}</dd>
+          <dt>Content type</dt><dd><code>application/json</code></dd>
+          <dt>Secret</dt><dd>{{template "webhook_secret" $c}}</dd>
+          <dt>Events</dt><dd>Choose <strong>Let me select individual events</strong>, tick <strong>Workflow runs</strong>, and untick <strong>Pushes</strong>. Tick <strong>Deployment statuses</strong> too if you use GitHub Deployments.</dd>
+        </dl>
+        <p class="muted">Press <strong>Add webhook</strong>. GitHub sends a test event straight away, and this page turns green by itself.</p>
+        {{if $c.Status.Connected}}</details>{{end}}
+      </div>
+    </section>
+    {{template "token_task" (dict "C" $c "CanEdit" .CanEdit)}}
+  {{else if eq $c.Name "gitlab"}}
+    <section class="task{{if $c.Status.Connected}} done{{end}}">
+      <span class="step-num">{{if $c.Status.Connected}}&#10003;{{else}}1{{end}}</span>
+      <div class="task-body">
+        <h3>Add a webhook in GitLab</h3>
+        {{if $c.Status.Connected}}<details class="more"><summary>Done. Show the settings</summary>{{end}}
+        <p>Open your project and go to <strong>Settings → Webhooks → Add new webhook</strong>. Fill in:</p>
+        <dl class="fields">
+          <dt>URL</dt><dd>{{template "copyrow" (dict "ID" "url-gitlab" "Text" $c.WebhookURL "Label" "URL")}}</dd>
+          <dt>Secret token</dt><dd>{{template "webhook_secret" $c}}</dd>
+          <dt>Trigger</dt><dd>Tick <strong>Pipeline events</strong>.</dd>
+        </dl>
+        <p class="muted">Press <strong>Add webhook</strong>, then <strong>Test → Pipeline events</strong>. This page turns green by itself.</p>
+        {{if $c.Status.Connected}}</details>{{end}}
+      </div>
+    </section>
+    {{template "token_task" (dict "C" $c "CanEdit" .CanEdit)}}
+  {{else}}
+    <section class="task">
+      <span class="step-num">1</span>
+      <div class="task-body">
+        <h3>Give ArgoCD the token</h3>
+        <p>costblame accepts events only with this token: {{template "webhook_secret" $c}}</p>
+        {{if not $c.SecretHidden}}<p>Store it where ArgoCD keeps notification secrets:</p>
+        {{template "code" (dict "ID" "argo-secret" "Text" (printf "kubectl -n argocd patch secret argocd-notifications-secret --type merge \\\n  -p '{\"stringData\":{\"costblame-token\":\"%s\"}}'" $c.Secret))}}{{end}}
+      </div>
+    </section>
+    <section class="task">
+      <span class="step-num">2</span>
+      <div class="task-body">
+        <h3>Tell ArgoCD what to send</h3>
+        <p>Add these entries under <code>data:</code> in the <code>argocd-notifications-cm</code> ConfigMap.</p>
+        {{template "code" (dict "ID" "argo-cm" "Text" (printf "service.webhook.costblame: |\n  url: %s\n  headers:\n  - name: Authorization\n    value: Bearer $costblame-token\ntemplate.costblame-deploy: |\n  webhook:\n    costblame:\n      method: POST\n      body: |\n        {{toJson .app}}\ntrigger.on-costblame-deploy: |\n  - when: app.status.operationState != nil and app.status.operationState.phase in ['Succeeded']\n    oncePer: app.status.sync.revision\n    send: [costblame-deploy]" $c.WebhookURL))}}
+      </div>
+    </section>
+    <section class="task{{if $c.Status.Connected}} done{{end}}">
+      <span class="step-num">{{if $c.Status.Connected}}&#10003;{{else}}3{{end}}</span>
+      <div class="task-body">
+        <h3>Subscribe your applications</h3>
+        <p>Run this for each application, then sync one. This page turns green by itself.</p>
+        {{template "code" (dict "ID" "argo-sub" "Text" "kubectl -n argocd annotate application <your-app> \\\n  notifications.argoproj.io/subscribe.on-costblame-deploy.costblame=\"\"")}}
+      </div>
+    </section>
+    <section class="task{{if not $c.NeedsDetail}} done{{end}}">
+      <span class="step-num">{{if $c.NeedsDetail}}4{{else}}&#10003;{{end}}</span>
+      <div class="task-body">
+        <h3>Say which services each application runs on <span class="pill pill-need">Needed for alerts</span></h3>
+        <p>ArgoCD events don't say which files changed, so costblame can't work this out itself. Add it to <code>costblame.yaml</code> and restart:</p>
+        {{template "code" (dict "ID" "argo-map" "Text" "correlation:\n  service_map:\n    - match: payments          # the ArgoCD application name\n      services: [lambda, RDS]")}}
+      </div>
+    </section>
+  {{end}}
+  </div>
+
+  {{if .CanEdit}}
+  <details class="more"><summary>Replace the secret or disconnect</summary>
+    <div class="actions">
+      <form method="post" action="/admin/setup/deploys/{{$c.Name}}/regenerate" hx-boost="false"><button class="btn" type="submit">Create a new secret</button></form>
+      <form method="post" action="/admin/setup/deploys/{{$c.Name}}/disconnect" hx-boost="false"><button class="btn" type="submit">Disconnect {{$c.Title}}</button></form>
+    </div>
+    <p class="hint">A new secret stops deliveries until you paste it into {{$c.Title}}. Disconnecting keeps the deploys already received.</p>
+  </details>
+  {{end}}
+  {{end}}
+
+  {{template "deploys_foot" .}}
+</div>
+{{end}}
+
+{{define "webhook_secret"}}{{if .SecretHidden}}<span class="muted">only administrators can see it</span>{{else}}{{template "copyrow" (dict "ID" (printf "sec-%s" .Name) "Text" .Secret "Label" "Secret")}}{{end}}{{end}}
+
+{{define "token_task"}}
+{{$c := .C}}{{$has := $c.View.SecretSet.token}}
+<section class="task{{if $has}} done{{end}}">
+  <span class="step-num">{{if $has}}&#10003;{{else}}2{{end}}</span>
+  <div class="task-body">
+    <h3>Let costblame see what each deploy changed {{if and (not $has) $c.NeedsDetail}}<span class="pill pill-need">Needed for alerts</span>{{end}}</h3>
+    {{if eq $c.Name "github"}}
+    <p>The webhook says that something shipped, not what was in it. With a read-only token costblame can look up the pull request, its author and the changed files.</p>
+    <p><a class="plain" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Create a fine-grained token</a>, select your repositories, and under <strong>Repository permissions</strong> set <strong>Pull requests</strong> to <strong>Read-only</strong>. Nothing else is needed.</p>
+    {{else}}
+    <p>The webhook says that something shipped, not what was in it. With a token costblame can look up the changed files. In GitLab open <strong>Settings → Access tokens</strong> and create one with the <code>read_api</code> scope.</p>
+    {{end}}
+    {{range $c.Warnings}}{{if and $has $c.Status.Connected}}<div class="form-warn" role="note">{{.}}</div>{{end}}{{end}}
+    {{if .CanEdit}}
+    <form method="post" action="/admin/setup/deploys/{{$c.Name}}/options" class="stack" hx-boost="false">
+      <label>{{if eq $c.Name "github"}}GitHub{{else}}GitLab{{end}} access token
+        <input type="password" name="token" autocomplete="new-password" placeholder="{{if $has}}Saved. Leave blank to keep it{{end}}">
+        <span class="hint">Stored encrypted on this server.</span>
+      </label>
+      {{if eq $c.Name "github"}}
+      <label>Which workflows are deploys? <span class="hint">Optional</span>
+        <input type="text" name="deploy_workflows" value="{{$c.Workflows}}" placeholder="Deploy, release.yml">
+        <span class="hint">Separate names with commas. If empty, every successful workflow run on your main, release or deploy branches counts.</span>
+      </label>
+      {{else}}
+      <label>GitLab address <span class="hint">Only if you host GitLab yourself</span>
+        <input type="text" name="base_url" value="{{$c.BaseURL}}" placeholder="https://gitlab.example.com">
+      </label>
+      {{end}}
+      <button type="submit" class="btn btn-solid">Save</button>
+    </form>
+    {{end}}
+  </div>
+</section>
+{{end}}

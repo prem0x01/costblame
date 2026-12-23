@@ -1,43 +1,20 @@
-package main
+package demo
 
 import (
 	"context"
 	"fmt"
 	"math"
 	"math/rand"
-	"os"
 	"sort"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/spf13/cobra"
 
 	"github.com/prem0x01/costblame/internal/correlate"
 	"github.com/prem0x01/costblame/internal/narrative"
 	sqlitestore "github.com/prem0x01/costblame/internal/store/sqlite"
 	"github.com/prem0x01/costblame/pkg/models"
 )
-
-// demoCmd fills a separate database with a month of realistic spend and deploys
-// and runs the real correlation engine over it, so the UI can be seen working
-// (and screenshotted) without a cloud account. It never touches an existing
-// database: the target must be new or empty.
-func demoCmd() *cobra.Command {
-	var dsn string
-	cmd := &cobra.Command{
-		Use:   "demo",
-		Short: "Create a demo database with sample spend, deploys and scored suspects",
-		Long: "Creates a separate SQLite database with 30 days of sample AWS spend for seven services,\n" +
-			"a handful of spikes and the deploys around them, then runs the real correlation engine\n" +
-			"over it. Serve it with:\n\n" +
-			"  COSTBLAME_DATABASE_DSN=costblame-demo.db costblame serve",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runDemo(cmd.Context(), dsn, time.Now().UTC())
-		},
-	}
-	cmd.Flags().StringVar(&dsn, "db", "costblame-demo.db", "path of the demo database to create (must not exist or be empty)")
-	return cmd
-}
 
 type demoService struct {
 	name string
@@ -74,34 +51,10 @@ type demoDeploy struct {
 	labels      []string
 }
 
-func runDemo(ctx context.Context, dsn string, now time.Time) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if fi, err := os.Stat(dsn); err == nil && fi.Size() > 0 {
-		store, err := sqlitestore.New(dsn)
-		if err != nil {
-			return err
-		}
-		n, _ := store.AnomalyStateCounts(ctx)
-		store.Close()
-		total := 0
-		for _, v := range n {
-			total += v
-		}
-		if total > 0 {
-			return fmt.Errorf("%s already holds data; pick a new path with --db", dsn)
-		}
-	}
-	store, err := sqlitestore.New(dsn)
-	if err != nil {
-		return fmt.Errorf("opening %s: %w", dsn, err)
-	}
-	defer store.Close()
-	if err := store.Migrate(ctx); err != nil {
-		return err
-	}
-
+// seed fills an empty store with a month of sample spend and deploys, then runs
+// the real correlation engine over them, so every score in the demo is computed
+// the way a real one is.
+func seed(ctx context.Context, store *sqlitestore.Store, now time.Time) error {
 	today := now.Truncate(24 * time.Hour)
 	dayStart := func(daysAgo int) time.Time { return today.AddDate(0, 0, -daysAgo) }
 	rng := rand.New(rand.NewSource(42))
@@ -288,12 +241,6 @@ func runDemo(ctx context.Context, dsn string, now time.Time) error {
 		}
 	}
 
-	counts, _ := store.AnomalyStateCounts(ctx)
-	edges, _ := store.BlameStatusCounts(ctx)
-	fmt.Printf("Demo database written to %s\n", dsn)
-	fmt.Printf("  %d days of spend for %d services, %d spikes, %d deploys\n", days, len(demoServices), len(older)+len(recent), len(deploys))
-	fmt.Printf("  spikes: %v\n  suspects: %v\n\n", counts, edges)
-	fmt.Printf("Serve it with:\n  COSTBLAME_DATABASE_DSN=%s costblame serve\n", dsn)
 	return nil
 }
 

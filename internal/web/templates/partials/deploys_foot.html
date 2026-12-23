@@ -1,0 +1,7 @@
+{{define "deploys_foot"}}
+<div class="step-foot">
+  <a class="btn-link" href="{{if .Card.Name}}/setup/deploys{{else}}/setup/cost{{end}}">&larr; Back</a>
+  {{if .Live.Complete}}<a class="btn btn-solid" href="/setup/done">Finish setup &rarr;</a>
+  {{else if .Live.AnySourceConnected}}<a class="btn btn-solid" href="/setup/cost">Next: connect your cloud bill &rarr;</a>{{end}}
+</div>
+{{end}}

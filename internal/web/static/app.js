@@ -67,7 +67,8 @@
   });
 })();
 
-// Copy buttons: <button data-copy="#selector"> copies that input's value.
+// Copy buttons: <button data-copy="#selector"> copies that input's value or
+// that block's text.
 // navigator.clipboard only exists on HTTPS and localhost, so fall back to
 // selecting the text and execCommand for plain-HTTP installs.
 (function () {
@@ -75,24 +76,49 @@
   document.addEventListener("click", function (ev) {
     var btn = ev.target.closest && ev.target.closest("[data-copy]");
     if (!btn) return;
-    var input = document.querySelector(btn.getAttribute("data-copy"));
-    if (!input) return;
+    var src = document.querySelector(btn.getAttribute("data-copy"));
+    if (!src) return;
+    var text = "value" in src ? src.value : src.textContent;
     var done = function () {
-      var old = btn.textContent;
       btn.textContent = "Copied";
-      setTimeout(function () { btn.textContent = old; }, 1500);
+      setTimeout(function () { btn.textContent = "Copy"; }, 1500);
     };
     var fallback = function () {
-      input.focus();
-      input.select();
+      if (src.select) {
+        src.focus();
+        src.select();
+      } else {
+        window.getSelection().selectAllChildren(src);
+      }
       try { if (document.execCommand("copy")) done(); } catch (e) { /* the text stays selected for a manual copy */ }
     };
     if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(input.value).then(done, fallback);
+      navigator.clipboard.writeText(text).then(done, fallback);
     } else {
       fallback();
     }
   });
+})();
+
+// Chart tooltips: anything with data-tip shows it beside the pointer.
+(function () {
+  "use strict";
+  var tip = null;
+  function hide() { if (tip) { tip.remove(); tip = null; } }
+  document.addEventListener("pointermove", function (ev) {
+    var el = ev.target.closest && ev.target.closest("[data-tip]");
+    if (!el) { hide(); return; }
+    if (!tip || !tip.isConnected) {
+      tip = document.createElement("div");
+      tip.className = "tip";
+      document.body.appendChild(tip);
+    }
+    tip.textContent = el.getAttribute("data-tip");
+    var w = tip.offsetWidth;
+    tip.style.left = Math.max(8, Math.min(ev.clientX + 14, window.innerWidth - w - 8)) + "px";
+    tip.style.top = Math.max(8, ev.clientY - tip.offsetHeight - 10) + "px";
+  });
+  document.addEventListener("pointerleave", hide);
 })();
 
 // Forms that make a live call (testing AWS, Slack, an AI provider) can take a

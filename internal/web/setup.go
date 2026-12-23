@@ -66,6 +66,7 @@ func (h *Handler) registerSetup(mux *http.ServeMux) {
 	mux.HandleFunc("GET /setup", h.SetupIndex)
 	mux.HandleFunc("GET /setup/cost", h.SetupCost)
 	mux.HandleFunc("GET /setup/deploys", h.SetupDeploys)
+	mux.HandleFunc("GET /setup/deploys/{source}", h.SetupSource)
 	mux.HandleFunc("GET /setup/deploys/{source}/status", h.SetupSourceStatus)
 	mux.HandleFunc("GET /setup/extras", h.SetupExtras)
 	mux.HandleFunc("GET /setup/done", h.SetupDone)
@@ -91,12 +92,15 @@ type stepNav struct {
 	Label string
 	URL   string
 	State string // done, current, todo
+	Done  bool   // finished, even when it is also the current page
 }
 
 type awsView struct {
 	Locked      bool
 	View        settings.View
-	UseKeys     bool
+	Saved       bool // someone has chosen a way in; before that, a failure is no one's mistake
+	UseKeys     bool // an access key is stored
+	PreferKeys  bool // preselect the access key option
 	Region      string
 	Granularity string
 	Status      live.CostStatus
@@ -109,7 +113,9 @@ type sourceCard struct {
 	Section    string
 	Status     live.SourceStatus
 	Locked     bool
-	Open       bool
+	Blurb      string
+	BaseAddr   string // this server as the browser sees it
+	Port       string
 	WebhookURL string
 	Secret     string // the shared secret or token the user pastes into the other system; admins only
 	// SecretHidden is set for members: the secret lets anyone forge deploy
@@ -120,6 +126,8 @@ type sourceCard struct {
 	BaseURL      string
 	Warnings     []string
 	URLWarning   string
+	Unreachable  bool // the address only works on this machine
+	NeedsDetail  bool // connected, but its deploys cannot trigger an alert yet
 	Problem      string
 }
 
@@ -144,7 +152,9 @@ type setupData struct {
 	Error   string
 
 	AWS     awsView
+	Spend   *spendView // what was read from the bill, as proof the connection works
 	Cards   []sourceCard
+	Card    sourceCard // the one source on its own page
 	Slack   simpleView
 	LLM     simpleView
 	Preview string // a sample narrative, after saving the AI settings
@@ -194,8 +204,8 @@ func (h *Handler) setupBase(r *http.Request, step string) setupData {
 		CanEdit:  h.canEdit(r),
 		Notice:   setupNotices[r.URL.Query().Get("ok")],
 		Nav: []stepNav{
-			{Num: 1, Key: "cost", Label: "Cloud bill", URL: "/setup/cost", State: state("cost", st.Cost.Connected())},
-			{Num: 2, Key: "deploys", Label: "Deploys", URL: "/setup/deploys", State: state("deploys", st.AnySourceConnected())},
+			{Num: 1, Key: "cost", Label: "Cloud bill", URL: "/setup/cost", State: state("cost", st.Cost.Connected()), Done: st.Cost.Connected()},
+			{Num: 2, Key: "deploys", Label: "Deploys", URL: "/setup/deploys", State: state("deploys", st.AnySourceConnected()), Done: st.AnySourceConnected()},
 		},
 	}
 	return d
@@ -223,8 +233,9 @@ func (h *Handler) awsView(ctx context.Context, d setupData) awsView {
 	a := awsView{
 		Locked: h.setup.Locked(config.SecAWS), View: v, Status: d.Live.Cost,
 		Region: firstNonEmptyStr(v.Values["region"], "us-east-1"), Granularity: firstNonEmptyStr(v.Values["granularity"], "DAILY"),
-		UseKeys: v.SecretSet["access_key_id"], Problem: d.Live.Problems[config.SecAWS],
+		Saved: v.Values["region"] != "", UseKeys: v.SecretSet["access_key_id"], Problem: d.Live.Problems[config.SecAWS],
 	}
+	a.PreferKeys = a.UseKeys || !a.Saved && a.Status.LastError != ""
 	return a
 }
 
@@ -232,6 +243,7 @@ func (h *Handler) awsView(ctx context.Context, d setupData) awsView {
 func (h *Handler) SetupCost(w http.ResponseWriter, r *http.Request) {
 	d := h.setupBase(r, "cost")
 	d.AWS = h.awsView(r.Context(), d)
+	d.Spend, _ = h.spend(r) // only decoration here: the page works without it
 	h.render(w, http.StatusOK, "setup_cost.html", d)
 }
 
@@ -346,25 +358,27 @@ func (h *Handler) disconnect(w http.ResponseWriter, r *http.Request, section, ba
 
 // ---- step 2: deploys ----
 
-var sources = []struct{ Name, Title, Section, SecretField string }{
-	{"github", "GitHub Actions", config.SecGitHub, "webhook_secret"},
-	{"gitlab", "GitLab CI", config.SecGitLab, "webhook_secret"},
-	{"argocd", "ArgoCD", config.SecArgoCD, "token"},
+type sourceInfo struct{ Name, Title, Section, SecretField, Blurb string }
+
+var sources = []sourceInfo{
+	{"github", "GitHub Actions", config.SecGitHub, "webhook_secret", "You deploy with GitHub workflows."},
+	{"gitlab", "GitLab CI", config.SecGitLab, "webhook_secret", "You deploy with GitLab pipelines, on gitlab.com or your own server."},
+	{"argocd", "ArgoCD", config.SecArgoCD, "token", "ArgoCD syncs your Kubernetes apps from Git."},
 }
 
-func sourceByName(name string) (struct{ Name, Title, Section, SecretField string }, bool) {
+func sourceByName(name string) (sourceInfo, bool) {
 	for _, s := range sources {
 		if s.Name == name {
 			return s, true
 		}
 	}
-	return struct{ Name, Title, Section, SecretField string }{}, false
+	return sourceInfo{}, false
 }
 
 // publicURL is this server's address as the browser sees it, for the webhook URL
 // the user pastes elsewhere. It is for display only, so the forwarded scheme
 // header is acceptable here although nothing security-relevant trusts it.
-func publicURL(r *http.Request) (base, warning string) {
+func publicURL(r *http.Request) (base, warning string, loopback bool) {
 	scheme := "http"
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
 		scheme = "https"
@@ -375,44 +389,61 @@ func publicURL(r *http.Request) (base, warning string) {
 		hostname = hh
 	}
 	if hostname == "localhost" || strings.HasSuffix(hostname, ".local") {
-		warning = "This address only works on your own machine. GitHub, GitLab and ArgoCD can't send events to it. Open costblame through its public address, or use a tunnel (such as ngrok or cloudflared) while you try it out."
-	} else if ip := net.ParseIP(hostname); ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
+		loopback = true
+	} else if ip := net.ParseIP(hostname); ip != nil && ip.IsLoopback() {
+		loopback = true
+	} else if ip != nil && (ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
 		warning = "This is a private address. Make sure the system sending events can reach it; GitHub.com and GitLab.com cannot."
 	}
-	return scheme + "://" + host, warning
-}
-
-func (h *Handler) cards(r *http.Request, d setupData) []sourceCard {
-	base, warn := publicURL(r)
-	open := r.URL.Query().Get("open")
-	var out []sourceCard
-	for _, s := range sources {
-		v, _ := h.settings.View(r.Context(), s.Section)
-		c := sourceCard{
-			Name: s.Name, Title: s.Title, Section: s.Section, Status: d.Live.Source(s.Name),
-			Locked: h.setup.Locked(s.Section), View: v, WebhookURL: base + "/webhooks/" + s.Name,
-			Secret: v.Values[s.SecretField], Workflows: v.Values["deploy_workflows"], BaseURL: v.Values["base_url"],
-			Open: open == s.Name || d.Live.Source(s.Name).Enabled, Warnings: d.Live.Source(s.Name).Warnings,
-		}
-		if !d.CanEdit {
-			c.Secret, c.SecretHidden = "", true
-		}
-		if c.Status.Enabled {
-			c.URLWarning = warn
-		}
-		if v.Unreadable[s.SecretField] {
-			c.Problem = "The stored secret can't be read (the encryption key changed). Create a new one."
-		}
-		out = append(out, c)
+	if loopback {
+		warning = "You opened costblame at an address that only works on your own machine, so other systems can't send events to it yet."
 	}
-	return out
+	return scheme + "://" + host, warning, loopback
 }
 
-// SetupDeploys handles GET /setup/deploys.
+// card describes one deploy source for the setup pages.
+func (h *Handler) card(r *http.Request, d setupData, s sourceInfo) sourceCard {
+	base, warn, loopback := publicURL(r)
+	v, _ := h.settings.View(r.Context(), s.Section)
+	st := d.Live.Source(s.Name)
+	c := sourceCard{
+		Name: s.Name, Title: s.Title, Section: s.Section, Blurb: s.Blurb, Status: st,
+		Locked: h.setup.Locked(s.Section), View: v, BaseAddr: base, WebhookURL: base + "/webhooks/" + s.Name,
+		Secret: v.Values[s.SecretField], Workflows: v.Values["deploy_workflows"], BaseURL: v.Values["base_url"],
+		Warnings: st.Warnings, NeedsDetail: st.Enabled && len(st.Warnings) > 0,
+		URLWarning: warn, Unreachable: loopback, Port: "80",
+	}
+	if _, port, err := net.SplitHostPort(r.Host); err == nil {
+		c.Port = port
+	}
+	if !d.CanEdit {
+		c.Secret, c.SecretHidden = "", true
+	}
+	if v.Unreadable[s.SecretField] {
+		c.Problem = "The stored secret can't be read (the encryption key changed). Create a new one."
+	}
+	return c
+}
+
+// SetupDeploys handles GET /setup/deploys: choose a deploy tool.
 func (h *Handler) SetupDeploys(w http.ResponseWriter, r *http.Request) {
 	d := h.setupBase(r, "deploys")
-	d.Cards = h.cards(r, d)
+	for _, s := range sources {
+		d.Cards = append(d.Cards, h.card(r, d, s))
+	}
 	h.render(w, http.StatusOK, "setup_deploys.html", d)
+}
+
+// SetupSource handles GET /setup/deploys/{source}: connect one tool, step by step.
+func (h *Handler) SetupSource(w http.ResponseWriter, r *http.Request) {
+	s, ok := sourceByName(r.PathValue("source"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	d := h.setupBase(r, "deploys")
+	d.Card = h.card(r, d, s)
+	h.render(w, http.StatusOK, "setup_source.html", d)
 }
 
 // SetupSourceStatus handles GET /setup/deploys/{source}/status, polled by the page
@@ -440,7 +471,7 @@ func newSecret() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-func (h *Handler) sourceAction(w http.ResponseWriter, r *http.Request) (struct{ Name, Title, Section, SecretField string }, bool) {
+func (h *Handler) sourceAction(w http.ResponseWriter, r *http.Request) (sourceInfo, bool) {
 	s, ok := sourceByName(r.PathValue("source"))
 	if !ok {
 		http.NotFound(w, r)
@@ -471,11 +502,11 @@ func (h *Handler) generateSecret(w http.ResponseWriter, r *http.Request, force b
 			slog.Error("setup: applying", "err", err)
 		}
 	}
-	ok2 := ""
+	notice := ""
 	if force {
-		ok2 = "&ok=regenerated"
+		notice = "?ok=regenerated"
 	}
-	http.Redirect(w, r, "/setup/deploys?open="+s.Name+ok2, http.StatusSeeOther)
+	http.Redirect(w, r, "/setup/deploys/"+s.Name+notice, http.StatusSeeOther)
 }
 
 // SourceConnect handles POST /admin/setup/deploys/{source}/connect.
@@ -519,7 +550,7 @@ func (h *Handler) SourceOptions(w http.ResponseWriter, r *http.Request) {
 	if err := h.setup.Reload(ctx); err != nil {
 		slog.Error("setup: applying", "err", err)
 	}
-	http.Redirect(w, r, "/setup/deploys?open="+s.Name+"&ok=saved", http.StatusSeeOther)
+	http.Redirect(w, r, "/setup/deploys/"+s.Name+"?ok=saved", http.StatusSeeOther)
 }
 
 // SourceDisconnect handles POST /admin/setup/deploys/{source}/disconnect.
@@ -671,10 +702,12 @@ func (h *Handler) LLMDisconnect(w http.ResponseWriter, r *http.Request) {
 // SetupDone handles GET /setup/done.
 func (h *Handler) SetupDone(w http.ResponseWriter, r *http.Request) {
 	d := h.setupBase(r, "done")
-	d.Nav[0].State, d.Nav[1].State = "done", "done"
 	if !d.Live.Complete() {
 		http.Redirect(w, r, "/setup", http.StatusSeeOther)
 		return
+	}
+	for _, s := range sources {
+		d.Cards = append(d.Cards, h.card(r, d, s))
 	}
 	h.render(w, http.StatusOK, "setup_done.html", d)
 }

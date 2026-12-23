@@ -1,8 +1,9 @@
 {{define "content"}}
+<div class="crumbs"><a href="{{link "/anomalies"}}">Spikes</a><span>/</span><span>Suspects</span></div>
 <div class="page-head">
   <div>
     <h1>Suspects</h1>
-    <p class="page-subtitle">Deploys that landed shortly before a spike, scored on timing, the service they touched, team tags and past confirmations. Confirm the right ones; dismiss the rest.</p>
+    <p class="page-subtitle">Every deploy that landed shortly before a spike. Confirm the ones that caused it and dismiss the rest.</p>
   </div>
 </div>
 
@@ -19,7 +20,7 @@
       {{end}}
     {{else}}
       <p>No {{.Selected}} suspects</p>
-      <p class="muted"><a class="plain" href="/blame?status=active">Show open suspects &rarr;</a></p>
+      <p class="muted"><a class="plain" href="{{link "/blame"}}?status=active">Show open suspects &rarr;</a></p>
     {{end}}
   </div>
 {{else}}

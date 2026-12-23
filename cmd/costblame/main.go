@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -19,6 +20,7 @@ import (
 	"github.com/prem0x01/costblame/internal/auth"
 	"github.com/prem0x01/costblame/internal/config"
 	"github.com/prem0x01/costblame/internal/correlate"
+	"github.com/prem0x01/costblame/internal/demo"
 	"github.com/prem0x01/costblame/internal/live"
 	"github.com/prem0x01/costblame/internal/settings"
 	sqlitestore "github.com/prem0x01/costblame/internal/store/sqlite"
@@ -42,7 +44,6 @@ func main() {
 		reportCmd(),
 		tuiCmd(),
 		userCmd(),
-		demoCmd(),
 	)
 
 	if err := root.Execute(); err != nil {
@@ -156,14 +157,17 @@ func serveCmd() *cobra.Command {
 				if host == "" || host == "0.0.0.0" || host == "::" {
 					host = "localhost"
 				}
-				slog.Warn("no users exist yet — open /setup-admin and create the first administrator. "+
-					"The page asks for this one-time setup token (valid until an administrator exists).",
-					"url", fmt.Sprintf("http://%s:%d/setup-admin", host, cfg.Server.Port), "setup_token", setupToken)
+				// The token rides in the fragment, which browsers never send: opening
+				// the link fills it in without it reaching a log or a proxy.
+				slog.Warn("no users exist yet — open this link to create the first administrator. "+
+					"If the page asks for the setup token, it is below (valid until an administrator exists).",
+					"url", fmt.Sprintf("http://%s:%d/setup-admin#token=%s", host, cfg.Server.Port, url.QueryEscape(setupToken)), "setup_token", setupToken)
 			}
 			srv := api.New(cfg.Server.Addr(), apiToken, store, nil,
 				web.New(store, web.SystemStatus{},
 					web.WithAuth(authSvc, cfg.Server.SecureCookies),
-					web.WithSetup(mgr, settings.NewService(store, box))),
+					web.WithSetup(mgr, settings.NewService(store, box)),
+					web.WithDemo(demo.New())),
 				api.WithAuth(authSvc, cfg.Server.SecureCookies),
 				api.WithWebhooks(mgr.Webhooks()))
 			slog.Info("costblame started", "addr", cfg.Server.Addr())
