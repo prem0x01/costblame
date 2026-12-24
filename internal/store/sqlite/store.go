@@ -267,6 +267,7 @@ const anomalyStateQuery = `
 	       amount_usd, prev_amount_usd, delta_usd, delta_pct, is_anomaly, anomaly_score, granularity,
 	       pending, resolved, confirmed, dismissed, top_score,
 	       CASE WHEN confirmed > 0 THEN 'confirmed'
+	            WHEN closed        THEN 'closed'
 	            WHEN resolved  > 0 THEN 'resolved'
 	            WHEN pending   > 0 THEN 'candidates'
 	            WHEN dismissed > 0 THEN 'dismissed'
@@ -280,7 +281,8 @@ const anomalyStateQuery = `
 		       COALESCE(SUM(be.status = 'confirmed'), 0) AS confirmed,
 		       COALESCE(SUM(be.status = 'dismissed'), 0) AS dismissed,
 		       COALESCE(MAX(CASE WHEN be.status <> 'dismissed' THEN be.confidence_score END),
-		                MAX(be.confidence_score), 0) AS top_score
+		                MAX(be.confidence_score), 0) AS top_score,
+		       EXISTS (SELECT 1 FROM spike_closures sc WHERE sc.snapshot_id = cs.id) AS closed
 		FROM cost_snapshots cs
 		LEFT JOIN blame_edges be ON be.cost_snapshot_id = cs.id
 		WHERE cs.is_anomaly = 1
@@ -294,11 +296,18 @@ const anomalyStateQuery = `
 func (s *Store) ListAnomalies(ctx context.Context, f models.AnomalyFilter) ([]models.AnomalySummary, error) {
 	q := "SELECT * FROM (" + anomalyStateQuery + ")"
 	var args []any
+	var where []string
 	if len(f.States) > 0 {
-		q += " WHERE state IN (" + placeholders(len(f.States)) + ")"
+		where = append(where, "state IN ("+placeholders(len(f.States))+")")
 		for _, st := range f.States {
 			args = append(args, string(st))
 		}
+	}
+	if f.Service != "" {
+		where, args = append(where, "service = ?"), append(args, f.Service)
+	}
+	if len(where) > 0 {
+		q += " WHERE " + strings.Join(where, " AND ")
 	}
 	q += " ORDER BY period_start DESC, id LIMIT ? OFFSET ?"
 	args = append(args, clampLimit(f.Limit), max(f.Offset, 0))
@@ -382,6 +391,7 @@ func (s *Store) UnscoredAnomalies(ctx context.Context) ([]models.CostSnapshot, e
 		       is_anomaly, anomaly_score, granularity
 		FROM cost_snapshots
 		WHERE is_anomaly = 1 AND scored_at IS NULL
+		  AND id NOT IN (SELECT snapshot_id FROM spike_closures)
 		ORDER BY period_start DESC`)
 	if err != nil {
 		return nil, err
@@ -401,6 +411,7 @@ func (s *Store) RecentlyScoredAnomalies(ctx context.Context, since time.Time) ([
 		       is_anomaly, anomaly_score, granularity
 		FROM cost_snapshots
 		WHERE is_anomaly = 1 AND scored_at IS NOT NULL AND scored_at >= ?
+		  AND id NOT IN (SELECT snapshot_id FROM spike_closures)
 		ORDER BY period_start DESC`, since.UTC())
 	if err != nil {
 		return nil, err

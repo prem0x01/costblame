@@ -42,6 +42,11 @@ var funcMap = template.FuncMap{
 	"scoreWidth":      scoreWidth,
 	"share":           func(part, whole float64) string { return scoreWidth(part / whole) },
 	"sparkline":       sparkline,
+	"courseLabel":     courseLabel,
+	"courseSentence":  courseSentence,
+	"days":            days,
+	"servicePath":     servicePath,
+	"serviceChart":    serviceChart,
 	"costChart":       costChart,
 	"spendChart":      spendChart,
 	"thermalField":    thermalField,
@@ -53,6 +58,9 @@ var funcMap = template.FuncMap{
 	"until":           until,
 	"shortSHA":        shortSHA,
 	"add":             func(a, b int) int { return a + b },
+	"minus":           func(a, b int) int { return a - b },
+	"times30":         func(f float64) float64 { return f * 30 },
+	"versus":          versus,
 	"lower":           strings.ToLower,
 	// slice1 wraps one edge in a slice, for charts that take a list of suspects.
 	"slice1": func(e *models.BlameEdge) []models.BlameEdge {

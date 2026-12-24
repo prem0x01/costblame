@@ -141,7 +141,8 @@ func (s *Store) FlaggedDays(ctx context.Context, since time.Time) ([]models.Flag
 		SELECT cs.id, cs.period_start, cs.period_end, cs.source, cs.service, cs.region,
 		       cs.amount_usd, cs.prev_amount_usd, cs.delta_usd, cs.delta_pct, cs.anomaly_score, cs.granularity, cs.scored_at,
 		       (SELECT COUNT(*) FROM blame_edges be WHERE be.cost_snapshot_id = cs.id),
-		       (SELECT COUNT(*) FROM blame_edges be WHERE be.cost_snapshot_id = cs.id AND be.status <> 'pending')
+		       (SELECT COUNT(*) FROM blame_edges be WHERE be.cost_snapshot_id = cs.id AND be.status <> 'pending'),
+		       EXISTS (SELECT 1 FROM spike_closures sc WHERE sc.snapshot_id = cs.id)
 		FROM cost_snapshots cs
 		WHERE cs.is_anomaly = 1 AND cs.period_start >= ?
 		ORDER BY cs.period_start, cs.service`, since.UTC())
@@ -156,7 +157,7 @@ func (s *Store) FlaggedDays(ctx context.Context, since time.Time) ([]models.Flag
 		var scored sql.NullTime
 		if err := rows.Scan(&id, &d.PeriodStart, &d.PeriodEnd, &d.Source, &d.Service, &d.Region,
 			&d.AmountUSD, &d.PrevAmountUSD, &d.DeltaUSD, &d.DeltaPct, &d.AnomalyScore, &gran, &scored,
-			&d.Suspects, &d.Decided); err != nil {
+			&d.Suspects, &d.Decided, &d.Closed); err != nil {
 			return nil, err
 		}
 		if d.ID, err = uuid.Parse(id); err != nil {

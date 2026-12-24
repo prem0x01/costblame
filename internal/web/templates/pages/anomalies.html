@@ -2,7 +2,7 @@
 <div class="page-head">
   <div>
     <h1>Spikes</h1>
-    <p class="page-subtitle">Days when a service cost far more than normal. Open one to see what probably caused it.</p>
+    <p class="page-subtitle">Days when a service cost far more than normal. Open one to see what probably caused it, and whether it is still costing you.</p>
   </div>
   {{if .Anomalies}}<a class="btn" href="{{link "/blame"}}">See every suspect</a>{{end}}
 </div>
@@ -28,19 +28,20 @@
 <div class="table-wrap">
 <table class="rows-stack">
   <thead>
-    <tr><th>Service</th><th class="right">Extra spend</th><th class="right">Change</th><th>Suspects</th><th>Best match</th><th>Status</th></tr>
+    <tr><th>Service</th><th class="right">Extra spend</th><th class="right">Change</th><th>Since then</th><th>Suspects</th><th>Best match</th><th>Status</th></tr>
   </thead>
   <tbody>
-    {{range .Anomalies}}
+    {{range .Anomalies}}{{$course := .Course}}{{with .Spike}}
     <tr class="row-link">
       <td><a class="cell-title" href="{{link "/anomalies"}}/{{.ID}}" style="view-transition-name:s-{{.ID}}">{{.Service}}</a><span class="cell-sub">{{day .PeriodStart .Granularity}}</span></td>
       <td class="right num"><strong class="up">{{signedMoney .DeltaUSD}}</strong><span class="muted">{{per .Granularity}}</span></td>
       <td class="right num nowrap hide-s">{{money .PrevAmountUSD}} to {{money .AmountUSD}}</td>
+      <td>{{template "course" $course}}</td>
       <td class="num nowrap hide-s">{{if .Edges.Total}}{{.Edges.Total}}{{if .Edges.Pending}} <span class="muted">({{.Edges.Pending}} pending)</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</td>
-      <td class="score">{{if .Edges.Total}}{{template "confidence" .TopScore}}{{end}}</td>
+      <td class="score later">{{if .Edges.Total}}{{template "confidence" .TopScore}}{{end}}</td>
       <td>{{template "state_badge.html" .State}}</td>
     </tr>
-    {{end}}
+    {{end}}{{end}}
   </tbody>
 </table>
 </div>

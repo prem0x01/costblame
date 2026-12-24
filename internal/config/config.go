@@ -79,7 +79,7 @@ var sectionKeys = map[string]struct {
 		envs: []string{"SLACK_BOT_TOKEN", "SLACK_CHANNEL", "SLACK_SIGNING_SECRET"}},
 	SecEmail: {keys: []string{"notify.email.host", "notify.email.port", "notify.email.security", "notify.email.username",
 		"notify.email.password", "notify.email.from", "notify.email.to"}},
-	SecAlerts: {keys: []string{"notify.rules.unexplained", "notify.rules.min_extra_usd", "notify.rules.spike_over", "notify.rules.check_failed"}},
+	SecAlerts: {keys: []string{"notify.rules.unexplained", "notify.rules.min_extra_usd", "notify.rules.spike_over", "notify.rules.check_failed", "notify.rules.weekly"}},
 }
 
 // externalSections works out which sections the file or environment set.
@@ -280,6 +280,8 @@ type AlertRules struct {
 	SpikeOver bool `mapstructure:"spike_over"`
 	// CheckFailed warns when the bill can no longer be read.
 	CheckFailed bool `mapstructure:"check_failed"`
+	// Weekly sends a summary of each week.
+	Weekly bool `mapstructure:"weekly"`
 }
 
 // EmailConfig sends alerts through an SMTP server.
@@ -409,6 +411,7 @@ func Load(cfgFile string) (*Config, error) {
 	v.SetDefault("notify.rules.min_extra_usd", 25.0)
 	v.SetDefault("notify.rules.spike_over", true)
 	v.SetDefault("notify.rules.check_failed", true)
+	v.SetDefault("notify.rules.weekly", false)
 	v.SetDefault("server.public_url", "")
 	v.SetDefault("notify.webhook.url", "")
 	v.SetDefault("notify.webhook.min_confidence", 0.65)

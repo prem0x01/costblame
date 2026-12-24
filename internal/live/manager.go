@@ -223,7 +223,7 @@ func (m *Manager) reload(ctx context.Context, first bool) error {
 		m.emailOn = eff.Notify.Email.Enabled() && bad[config.SecEmail] == ""
 		m.webhookOn = eff.Notify.Webhook.URL != ""
 		r := eff.Notify.Rules
-		m.rules = alert.Rules{Unexplained: r.Unexplained, MinExtraUSD: r.MinExtraUSD, Over: r.SpikeOver, CheckFailed: r.CheckFailed}
+		m.rules = alert.Rules{Unexplained: r.Unexplained, MinExtraUSD: r.MinExtraUSD, Over: r.SpikeOver, CheckFailed: r.CheckFailed, Weekly: r.Weekly}
 		m.stMu.Unlock()
 	}
 	m.applySources(eff, first)

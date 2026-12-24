@@ -44,11 +44,13 @@ var demoParts = map[string][]struct {
 	"Amazon Elastic Compute Cloud - Compute": {{"BoxUsage:m7i.2xlarge", 0, 0.93}, {"BoxUsage:m6i.large", 0.4, 0.07}},
 }
 
-// demoSpike multiplies a service's spend on a day (days ago, 0 = today).
+// demoSpike multiplies a service's spend from a day on (days ago, 0 = today),
+// for as many days as it lasts.
 type demoSpike struct {
 	service string
 	daysAgo int
 	factor  float64
+	lasts   int
 }
 
 type demoDeploy struct {
@@ -74,24 +76,30 @@ func seed(ctx context.Context, store *sqlitestore.Store, now time.Time) error {
 
 	// An older, already-settled spike: alice's change caused an RDS jump that
 	// someone confirmed, which gives her a track record the scorer will use.
-	older := []demoSpike{{"Amazon Relational Database Service", 13, 1.75}}
+	older := []demoSpike{{"Amazon Relational Database Service", 13, 1.75, 3}}
 	recent := []demoSpike{
-		{"AWS Lambda", 1, 2.55},
-		{"Amazon DynamoDB", 2, 1.85},
-		{"Amazon Elastic Compute Cloud - Compute", 3, 1.62},
-		{"Amazon Simple Storage Service", 1, 2.9},
-		{"Amazon CloudFront", 6, 1.9},
+		{"AWS Lambda", 1, 2.55, 1},
+		{"Amazon DynamoDB", 4, 1.85, 4},
+		{"Amazon Elastic Compute Cloud - Compute", 5, 1.62, 2},
+		{"Amazon Simple Storage Service", 7, 2.9, 3},
+		{"Amazon CloudFront", 6, 1.9, 2},
+		{"Amazon Simple Queue Service", 9, 6.5, 2},
 	}
-	spikeAt := map[string]map[int]float64{}
+	spikeAt := map[string]map[int]float64{} // the day each one began
+	level := map[string]map[int]float64{}   // every day it lasted
 	for _, s := range append(append([]demoSpike{}, older...), recent...) {
 		if spikeAt[s.service] == nil {
-			spikeAt[s.service] = map[int]float64{}
+			spikeAt[s.service], level[s.service] = map[int]float64{}, map[int]float64{}
 		}
 		spikeAt[s.service][s.daysAgo] = s.factor
+		for d := 0; d < s.lasts; d++ {
+			level[s.service][s.daysAgo-d] = s.factor
+		}
 	}
 
-	// 30 days of spend per service: a weekly rhythm, noise, and the spikes.
-	const days = 30
+	// Enough days of spend per service to hold all of last month: a weekly rhythm,
+	// noise, and the spikes.
+	const days = 75
 	var snaps []models.CostSnapshot
 	anomalies := map[int][]models.CostSnapshot{} // by daysAgo
 	for _, svc := range demoServices {
@@ -101,7 +109,7 @@ func seed(ctx context.Context, store *sqlitestore.Store, now time.Time) error {
 			if wd := dayStart(d).Weekday(); wd == time.Saturday || wd == time.Sunday {
 				v *= 0.86
 			}
-			if f, ok := spikeAt[svc.name][d]; ok {
+			if f, ok := level[svc.name][d]; ok {
 				v = svc.base * f * (1 + 0.02*rng.NormFloat64())
 			}
 			series = append(series, math.Round(v*100)/100)
@@ -153,15 +161,15 @@ func seed(ctx context.Context, store *sqlitestore.Store, now time.Time) error {
 			[]string{"infra/lambda/runtime.tf", "package.json", "package-lock.json"}, []string{"dependencies"}},
 		{3, 1, "acme/storefront", 2291, "Update holiday banner copy", "fatima", "web", nil,
 			[]string{"src/components/Banner.tsx", "src/i18n/en.json"}, []string{"frontend"}},
-		// DynamoDB, two days ago.
-		{8, 2, "acme/orders-api", 398, "Add GSI on orders.customer_id for order history", "chen", "orders", []string{"dynamodb"},
+		// DynamoDB, four days ago.
+		{8, 4, "acme/orders-api", 398, "Add GSI on orders.customer_id for order history", "chen", "orders", []string{"dynamodb"},
 			[]string{"infra/dynamodb/orders.tf", "internal/store/orders.go"}, []string{"infra"}},
-		{40, 2, "acme/search-indexer", 402, "Switch search indexer table to on-demand capacity", "erin", "search", []string{"dynamodb"},
+		{40, 4, "acme/search-indexer", 402, "Switch search indexer table to on-demand capacity", "erin", "search", []string{"dynamodb"},
 			[]string{"infra/dynamodb/search.tf"}, []string{"infra", "cost"}},
-		// EC2, three days ago.
-		{10, 3, "acme/platform-infra", 612, "Scale web fleet to m7i.2xlarge for load test", "dana", "platform", []string{"ec2"},
+		// EC2, five days ago.
+		{10, 5, "acme/platform-infra", 612, "Scale web fleet to m7i.2xlarge for load test", "dana", "platform", []string{"ec2"},
 			[]string{"terraform/ec2/web-asg.tf", "terraform/ec2/launch-template.tf"}, []string{"infra"}},
-		{20, 3, "acme/platform-infra", 615, "Rotate TLS certificates on the edge proxies", "dana", "platform", nil,
+		{20, 5, "acme/platform-infra", 615, "Rotate TLS certificates on the edge proxies", "dana", "platform", nil,
 			[]string{"terraform/acm/certs.tf"}, []string{"security"}},
 		// CloudFront, six days ago: dismissed later.
 		{14, 6, "acme/storefront", 2270, "Serve product images in AVIF", "fatima", "web", []string{"cloudfront"},
@@ -271,13 +279,20 @@ func seed(ctx context.Context, store *sqlitestore.Store, now time.Time) error {
 	}
 
 	// A little history of human decisions.
-	for _, a := range anomalies[3] {
-		if err := reviewBest(ctx, store, a.ID, models.BlameStatusConfirmed, "dana", now.Add(-2*24*time.Hour)); err != nil {
+	for _, a := range anomalies[5] {
+		if err := reviewBest(ctx, store, a.ID, models.BlameStatusConfirmed, "dana", now.Add(-4*24*time.Hour)); err != nil {
 			return err
 		}
 	}
 	for _, a := range anomalies[6] {
 		if err := reviewBest(ctx, store, a.ID, models.BlameStatusDismissed, "fatima", now.Add(-5*24*time.Hour)); err != nil {
+			return err
+		}
+	}
+
+	for _, a := range anomalies[9] { // no deploy did it, and someone knew why
+		if err := store.CloseSpike(ctx, models.Closure{SnapshotID: a.ID, Reason: models.ClosedPlanned, By: "priya",
+			Note: "Load test of the order queue, agreed with the platform team", At: now.Add(-8 * 24 * time.Hour)}); err != nil {
 			return err
 		}
 	}

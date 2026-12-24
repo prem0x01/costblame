@@ -30,7 +30,7 @@ func TestThermalField(t *testing.T) {
 	if f == nil || f.Slots != 6 || len(f.Rows) != 2 || f.Rows[0].Name != "Big" || f.Rows[1].Normal != 10 || f.Rows[1].Open == nil || f.Rows[1].Open.Slot != 5 {
 		t.Fatalf("field = %+v", f)
 	}
-	got := string(thermalField(f, "/demo/anomalies"))
+	got := string(thermalField(f, "/demo"))
 	for _, bad := range []string{"<b>Small", "<script>", "NaN"} {
 		if strings.Contains(got, bad) {
 			t.Errorf("the field contains %q", bad)
@@ -52,7 +52,7 @@ func TestThermalField_NeedsHistoryAndSurvivesGaps(t *testing.T) {
 	if f == nil || len(f.Rows) != 2 {
 		t.Fatalf("a service without spend has no line: %+v", f)
 	}
-	if got := string(thermalField(f, "/anomalies")); strings.Contains(got, "NaN") || !strings.Contains(got, "no data") {
+	if got := string(thermalField(f, "")); strings.Contains(got, "NaN") || !strings.Contains(got, "no data") {
 		t.Error("days without data should say so")
 	}
 }

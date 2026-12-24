@@ -29,6 +29,7 @@
     <nav aria-label="Main">
       <a href="{{link "/"}}" class="{{if eq .Active "home"}}active{{end}}"{{if eq .Active "home"}} aria-current="page"{{end}}>{{template "icon" "home"}}<span>Home</span></a>
       <a href="{{link "/anomalies"}}" class="{{if eq .Active "anomalies"}}active{{end}}"{{if eq .Active "anomalies"}} aria-current="page"{{end}}>{{template "icon" "anomalies"}}<span>Spikes</span>{{if .NeedsReview}}<span class="nav-count" title="spikes that need review">{{.NeedsReview}}</span>{{end}}</a>
+      <a href="{{link "/services"}}" class="{{if eq .Active "services"}}active{{end}}"{{if eq .Active "services"}} aria-current="page"{{end}}>{{template "icon" "services"}}<span>Services</span></a>
       <a href="{{link "/deploys"}}" class="{{if eq .Active "deploys"}}active{{end}}"{{if eq .Active "deploys"}} aria-current="page"{{end}}>{{template "icon" "deploys"}}<span>Deploys</span></a>
       {{if not .Demo}}
       <div class="nav-section">Workspace</div>

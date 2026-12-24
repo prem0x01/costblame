@@ -2,20 +2,20 @@ package web
 
 import (
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/prem0x01/costblame/internal/live"
+	"github.com/prem0x01/costblame/internal/spend"
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
 const (
-	homeSpikes    = 6   // spike cards on the home page
-	openSpikesMax = 500 // open spikes summed for the headline figure
-	spendDays     = 30  // days of spend on the home page
-	topServices   = 6   // services listed by name; the rest are summed
-	sparkLookback = 10 * 24 * time.Hour
+	homeSpikes  = 6  // spikes listed on the home page
+	spendDays   = 30 // days of spend on the home page
+	topServices = 6  // services listed by name; the rest are summed
 )
 
 // homeData backs templates/pages/home.html.
@@ -40,10 +40,10 @@ type homeData struct {
 	Resolved   int
 	Confirmed  int
 
-	Open        []spikeCard
-	OpenCount   int
-	ExtraPerDay float64 // extra spend across every open spike, per day
-	ExtraMonth  float64 // the same, projected over 30 days if it continues
+	Open      []spikeCard
+	OpenCount int
+	Tally     spend.Tally // what the open spikes cost, now and so far
+	Month     *spend.Month
 }
 
 // ---- the setup guide ----
@@ -205,13 +205,9 @@ func newSpendView(rows []models.ServiceDay) *spendView {
 	return v
 }
 
-// spendRows is each service's spend per day over the last 30 days.
-func (h *Handler) spendRows(r *http.Request) ([]models.ServiceDay, error) {
-	return h.store.SpendSince(r.Context(), time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -spendDays))
-}
-
-func (h *Handler) spend(r *http.Request) (*spendView, error) {
-	rows, err := h.spendRows(r)
+// recentSpend is the last 30 days of spend.
+func (h *Handler) recentSpend(r *http.Request) (*spendView, error) {
+	rows, err := h.store.SpendSince(r.Context(), spend.Day(time.Now()).AddDate(0, 0, -spendDays))
 	if err != nil {
 		return nil, err
 	}
@@ -220,54 +216,84 @@ func (h *Handler) spend(r *http.Request) (*spendView, error) {
 
 // ---- open spikes ----
 
-// spikeCard is one open spike: the spike, its best suspect and its recent spend.
+const (
+	followMax  = 500 // spikes followed at once
+	followDays = 400 // how far back spend is read to follow an old one
+	trendDays  = 10  // days before a spike on its small chart...
+	trendAfter = 14  // ...and after
+)
+
+// spikeCard is one open spike: the spike, its best suspect and how it went on.
 type spikeCard struct {
 	Spike     models.AnomalySummary
-	Top       *models.BlameEdge // best suspect not dismissed; nil if none
+	Course    spend.Course
+	Top       *models.BlameEdge // the confirmed suspect, or the best not ruled out; nil if none
 	Suspects  int
 	NoDeploys bool // no deploy tool is connected, so nothing could be suspected
-	History   []models.CostSnapshot
+	Trend     trend
 }
 
 // openStates are the spike states someone may still need to act on.
 var openStates = []models.AnomalyState{models.AnomalyStateCandidates, models.AnomalyStateResolved, models.AnomalyStateUnblamed}
 
-// openSpikes lists the open spikes, sums their extra spend and builds cards for
-// the newest few.
-func (h *Handler) openSpikes(r *http.Request) (cards []spikeCard, count int, perDay, month float64, err error) {
-	open, err := h.store.ListAnomalies(r.Context(), models.AnomalyFilter{States: openStates, Limit: openSpikesMax})
-	if err != nil {
-		return nil, 0, 0, 0, err
+// followedStates are the spikes that may be open. One whose cause is known, or
+// whose suspects were all ruled out, is open for as long as it costs money: a
+// verdict does not make the bill go down. Closing a spike does take it off.
+var followedStates = append([]models.AnomalyState{models.AnomalyStateConfirmed, models.AnomalyStateDismissed}, openStates...)
+
+func isOpen(s models.AnomalyState, c spend.Course) bool {
+	return slices.Contains(openStates, s) || c.Running() && s != models.AnomalyStateClosed
+}
+
+// spendFor reads spend from the given day on, or from longer ago if that is what
+// following the spikes takes.
+func (h *Handler) spendFor(r *http.Request, from time.Time, spikes []models.AnomalySummary) ([]models.ServiceDay, error) {
+	for _, a := range spikes {
+		if d := spend.Day(a.PeriodStart).AddDate(0, 0, -spend.NormalDays); d.Before(from) {
+			from = d
+		}
 	}
-	for _, a := range open {
-		d := a.DeltaUSD
-		if a.Granularity == models.GranularityHourly {
-			d *= 24
+	if oldest := spend.Day(time.Now()).AddDate(0, 0, -followDays); from.Before(oldest) {
+		from = oldest
+	}
+	return h.store.SpendSince(r.Context(), from)
+}
+
+// openSpikes picks the open spikes, adds up what they cost and builds cards for
+// the first few: those still running, then the rest, newest first.
+func (h *Handler) openSpikes(r *http.Request, spikes []models.AnomalySummary, series *spend.Series) (cards []spikeCard, count int, tally spend.Tally) {
+	var tracked []spend.Tracked
+	for _, a := range spikes {
+		c := series.Course(a.CostSnapshot)
+		if !isOpen(a.State, c) {
+			continue
 		}
-		if d > 0 {
-			perDay += d
-			month += monthly(a.CostSnapshot)
+		tracked = append(tracked, spend.Tracked{Snap: a.CostSnapshot, Course: c})
+		cards = append(cards, spikeCard{Spike: a, Course: c, Suspects: a.Edges.Total(), Trend: newTrend(series, a.CostSnapshot, c)})
+	}
+	sort.SliceStable(cards, func(i, j int) bool { return cards[i].Course.Running() && !cards[j].Course.Running() })
+	count = len(cards)
+	cards = cards[:min(count, homeSpikes)]
+	for i := range cards {
+		if edges, err := h.store.BlameEdgesBySnapshot(r.Context(), cards[i].Spike.ID); err == nil {
+			cards[i].Top = mainSuspect(edges)
 		}
 	}
-	for i, a := range open {
-		if i == homeSpikes {
-			break
-		}
-		c := spikeCard{Spike: a, Suspects: a.Edges.Total()}
-		if edges, err := h.store.BlameEdgesBySnapshot(r.Context(), a.ID); err == nil {
-			for j := range edges {
-				if edges[j].Status != models.BlameStatusDismissed {
-					c.Top = &edges[j]
-					break
-				}
-			}
-		}
-		if hist, err := h.store.CostSnapshotsByService(r.Context(), a.Service, a.PeriodStart.Add(-sparkLookback), a.PeriodEnd); err == nil {
-			c.History = withSpike(hist, a.CostSnapshot)
-		}
-		cards = append(cards, c)
-	}
-	return cards, len(open), perDay, month, nil
+	return cards, count, spend.Add(tracked)
+}
+
+// trend is the small chart of a service's spend around a spike.
+type trend struct {
+	USD      []float64
+	From, To int // the spike's days within USD; From < 0 without a spike
+}
+
+func newTrend(series *spend.Series, snap models.CostSnapshot, c spend.Course) trend {
+	at := spend.Day(snap.PeriodStart)
+	first, usd := series.Daily(snap.Service, at.AddDate(0, 0, -trendDays), at.AddDate(0, 0, trendAfter+1))
+	t := trend{USD: usd, From: int(at.Sub(first).Hours() / 24)}
+	t.To = min(t.From+int(c.Until().Sub(at).Hours()/24), len(usd))
+	return t
 }
 
 // Home handles GET /.
@@ -286,15 +312,26 @@ func (h *Handler) Home(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "counting suspects", http.StatusInternalServerError)
 		return
 	}
-	rows, err := h.spendRows(r)
+	spikes, err := h.store.ListAnomalies(r.Context(), models.AnomalyFilter{States: followedStates, Limit: followMax})
+	if err != nil {
+		http.Error(w, "fetching spikes", http.StatusInternalServerError)
+		return
+	}
+	today := spend.Day(time.Now())
+	from := today.AddDate(0, 0, -spendDays)
+	rows, err := h.spendFor(r, time.Date(today.Year(), today.Month()-2, 1, 0, 0, 0, 0, time.UTC), spikes)
 	if err != nil {
 		http.Error(w, "reading spend", http.StatusInternalServerError)
 		return
 	}
-	spend := newSpendView(rows)
+	series := spend.NewSeries(rows)
+	for len(rows) > 0 && rows[0].Day.Before(from) { // oldest first
+		rows = rows[1:]
+	}
+	view := newSpendView(rows)
 	d := homeData{
 		pageBase:   h.base(r, "home"),
-		Spend:      spend,
+		Spend:      view,
 		Unblamed:   anomalies[models.AnomalyStateUnblamed],
 		Candidates: anomalies[models.AnomalyStateCandidates],
 		Resolved:   edges[models.BlameStatusResolved],
@@ -303,10 +340,10 @@ func (h *Handler) Home(w http.ResponseWriter, r *http.Request) {
 	for _, n := range anomalies {
 		d.Total += n
 	}
-	if d.Open, d.OpenCount, d.ExtraPerDay, d.ExtraMonth, err = h.openSpikes(r); err != nil {
-		http.Error(w, "fetching open spikes", http.StatusInternalServerError)
-		return
+	if m, ok := series.Month(); ok {
+		d.Month = &m
 	}
+	d.Open, d.OpenCount, d.Tally = h.openSpikes(r, spikes, series)
 	d.Field = newField(rows, d.Open)
 
 	if h.setup != nil {
@@ -314,7 +351,7 @@ func (h *Handler) Home(w http.ResponseWriter, r *http.Request) {
 		d.Checked = st.Cost.LastSuccess
 		// Stored spend proves the bill was readable, which keeps an established
 		// install off the first-run guide while it restarts or AWS has a bad day.
-		hasData := spend != nil || d.Total > 0
+		hasData := view != nil || d.Total > 0
 		cost, deploys := st.Cost.Connected() || hasData, st.AnySourceConnected()
 		if !cost || !deploys {
 			d.Guide = newGuide(st, cost, deploys, h.canEdit(r))

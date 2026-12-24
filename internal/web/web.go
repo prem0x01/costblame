@@ -29,6 +29,9 @@ type Store interface {
 	SetNarrative(ctx context.Context, id uuid.UUID, n models.Narrative) error
 	CostDetails(ctx context.Context, snapshotID uuid.UUID) (models.CostDetails, error)
 	SetSpikeNarrative(ctx context.Context, snapshotID uuid.UUID, n models.Narrative) error
+	SpikeClosure(ctx context.Context, snapshotID uuid.UUID) (*models.Closure, error)
+	CloseSpike(ctx context.Context, c models.Closure) error
+	ReopenSpike(ctx context.Context, snapshotID uuid.UUID) error
 }
 
 // Handler serves the costblame HTML UI.
@@ -162,6 +165,10 @@ func (h *Handler) pageRoutes() []pageRoute {
 		{"POST", "/blame/{id}/dismiss", h.DismissBlame},
 		{"GET", "/anomalies", h.AnomalyList},
 		{"GET", "/anomalies/{id}", h.AnomalyDetail},
+		{"POST", "/anomalies/{id}/close", h.CloseSpike},
+		{"POST", "/anomalies/{id}/reopen", h.ReopenSpike},
+		{"GET", "/services", h.Services},
+		{"GET", "/services/{name...}", h.Service},
 		{"GET", "/deploys", h.Deploys},
 		{"GET", "/jump", h.Jump},
 	}

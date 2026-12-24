@@ -3,3 +3,6 @@
 {{define "confidence"}}<span class="conf conf-{{confidence .}}"><b>{{pct .}}</b> <small>{{confidenceLabel . | lower}}</small></span>{{end}}
 
 {{define "status_label"}}<span class="badge badge-{{.}}">{{statusLabel .}}</span>{{end}}
+
+{{/* Where a spike's cost stands now, and what it has come to. */}}
+{{define "course"}}<span class="course course-{{.State}}">{{courseLabel .}}</span><span class="cell-sub">{{money .Extra}} {{if .Running}}so far{{else}}in total{{end}}, {{days .Days}}</span>{{end}}

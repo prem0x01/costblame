@@ -22,7 +22,7 @@
     <h2>{{$a.Service}} spend</h2>
     <div class="legend"><span><i></i>Spend</span><span><i class="l-base"></i>Normal</span><span><i class="l-spike"></i>Spike</span><span><i class="l-deploy"></i>This deploy</span></div>
   </div>
-  {{costChart .History $a (slice1 $e)}}
+  {{costChart .History $a (slice1 $e) .Course}}
 </section>
 {{end}}
 
@@ -76,7 +76,7 @@
       <dl class="kv">
         <dt>Service</dt><dd>{{$a.Service}}</dd>
         <dt>Extra spend</dt><dd class="up" style="font-weight:600">{{signedMoney $a.DeltaUSD}}{{per $a.Granularity}}, {{signedPct $a.DeltaPct}}</dd>
-        <dt>If it continues</dt><dd>{{moneyShort (monthly $a)}}/month</dd>
+        <dt>Since then</dt><dd>{{courseLabel .Course}}, {{money .Course.Extra}} {{if .Course.Running}}so far{{else}}in total{{end}}</dd>
         <dt>Period</dt><dd>{{day $a.PeriodStart $a.Granularity}}</dd>
       </dl>
       <p style="margin:1rem 0 0"><a class="link-quiet" href="{{link "/anomalies"}}/{{$e.CostSnapshotID}}">See every suspect for this spike</a></p>

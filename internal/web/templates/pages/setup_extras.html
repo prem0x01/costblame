@@ -109,6 +109,8 @@
         <span>When a spike ends<span class="hint">Says what it cost in total, and whether spend really came back down.</span></span></label>
       <label class="check"><input type="checkbox" name="check_failed" {{if .Rules.CheckFailed}}checked{{end}}>
         <span>When costblame can't read your bill<span class="hint">For example, because the AWS key expired.</span></span></label>
+      <label class="check"><input type="checkbox" name="weekly" {{if .Rules.Weekly}}checked{{end}}>
+        <span>A summary every week<span class="hint">What last week cost, what went up, and where the month is heading. It comes on Tuesday, once Sunday's bill is complete.</span></span></label>
       {{if not .Rules.URLLocked}}<label>Address of costblame <span class="hint">(optional; for links in alerts)</span>
         <input type="text" name="public_url" value="{{.Rules.PublicURL}}" placeholder="https://costblame.example.com" inputmode="url" autocomplete="off" spellcheck="false">
       </label>{{end}}

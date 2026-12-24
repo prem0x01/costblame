@@ -5,15 +5,26 @@
   <div class="page-head">
     <div>
       <h1 class="display"><span style="view-transition-name:s-{{$a.ID}}">{{$a.Service}}</span></h1>
-      <p class="page-subtitle lead">{{template "state_badge.html" .State}} It cost <strong class="up">{{money $a.DeltaUSD}} more than the {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}} before</strong> on {{day $a.PeriodStart $a.Granularity}}. {{if .Edges}}{{len .Edges}} deploy{{if gt (len .Edges) 1}}s{{end}} landed close enough to suspect.{{else if .Status.HasDeploySource}}No deploy landed close enough to suspect.{{end}}</p>
+      <p class="page-subtitle lead">{{template "state_badge.html" .State}} It cost <strong class="up">{{money $a.DeltaUSD}} more than the {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}} before</strong> on {{day $a.PeriodStart $a.Granularity}}. {{courseSentence .Course .State}} {{if .Edges}}{{len .Edges}} deploy{{if gt (len .Edges) 1}}s{{end}} landed close enough to suspect.{{else if .Status.HasDeploySource}}No deploy landed close enough to suspect.{{end}}</p>
     </div>
     <dl class="figures inline">
-      <div><dt>Extra spend</dt><dd class="up">{{signedMoney $a.DeltaUSD}}<small>{{per $a.Granularity}}</small><span class="sub">{{signedPct $a.DeltaPct}} on the {{if eq $a.Granularity "HOURLY"}}hour{{else}}day{{end}} before</span></dd></div>
-      <div><dt>If it continues</dt><dd>{{moneyShort (monthly $a)}}<small>/month</small><span class="sub">projected over 30 days</span></dd></div>
+      {{with .Course}}
+      <div><dt>{{if .Running}}Extra cost so far{{else}}Extra cost in total{{end}}</dt><dd class="up">{{money .Extra}}<span class="sub">over {{days .Days}}, against {{money .Normal}} on a normal day</span></dd></div>
+      {{if .Running}}<div><dt>If it continues</dt><dd>{{moneyShort (times30 .Current)}}<small>/month</small><span class="sub">at {{money .Current}} extra a day</span></dd></div>
+      {{else}}<div><dt>Now</dt><dd>{{money .Now}}<small>/day</small><span class="sub">on {{day .Latest "DAILY"}}</span></dd></div>{{end}}
+      {{end}}
     </dl>
   </div>
-  {{costChart .History $a .Edges}}
+  {{costChart .History $a .Edges .Course}}
+  <p class="after-chart"><a class="link-quiet" href="{{link (servicePath $a.Service)}}">See everything about {{shortService $a.Service}}</a></p>
 </div>
+
+{{with .Closure}}
+<div class="notice closed" role="note">
+  <div><strong>Closed: {{.Reason.Label | lower}}.</strong> {{if .Note}}&ldquo;{{.Note}}&rdquo; {{end}}<span class="muted">{{if .By}}{{.By}}, {{end}}{{ago .At}}</span></div>
+  <form method="post" action="{{link "/anomalies"}}/{{$a.ID}}/reopen" hx-boost="false"><button type="submit" class="btn">Reopen</button></form>
+</div>
+{{end}}
 
 {{if .Parts}}
 <section class="section">
@@ -66,4 +77,22 @@
     {{end}}
   {{end}}
 </section>
+
+{{if and (not .Closure) (ne .State "confirmed")}}
+<section class="section">
+  <details class="more close-spike">
+    <summary>Not caused by a deploy? Close this spike</summary>
+    <form method="post" action="{{link "/anomalies"}}/{{$a.ID}}/close" class="stack" hx-boost="false">
+      <fieldset class="reasons-pick"><legend>What was it?</legend>
+        {{range $i, $r := .Reasons}}<label class="radio"><input type="radio" name="reason" value="{{$r}}"{{if not $i}} checked{{end}}><span>{{$r.Label}}</span></label>
+        {{end}}</fieldset>
+      <label>Note <span class="hint">(optional; the next person to look will thank you)</span>
+        <input type="text" name="note" maxlength="200" autocomplete="off" placeholder="Load test before the holiday sale">
+      </label>
+      <button type="submit" class="btn-primary">Close spike</button>
+      <p class="hint">It leaves the home page and no alert is sent about it. You can reopen it at any time.</p>
+    </form>
+  </details>
+</section>
+{{end}}
 {{end}}

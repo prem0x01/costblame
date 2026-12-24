@@ -237,7 +237,7 @@
     shown = pages().concat(items || []).map(function (it) { return { it: it, s: score(it, words) }; })
       .filter(function (r) { return r.s >= 0; });
     if (words.length) shown.sort(function (a, b) { return b.s - a.s; });
-    var order = ["Pages", "Spikes", "Suspects"];
+    var order = ["Pages", "Spikes", "Services", "Suspects"];
     if (words.length && shown[0]) order.sort(function (a, b) { return (b === shown[0].it.group) - (a === shown[0].it.group); });
     shown = shown.filter(function (r) { return (count[r.it.group] = (count[r.it.group] || 0) + 1) <= (r.it.group === "Pages" && !words.length ? 12 : per); }).map(function (r) { return r.it; });
     shown.sort(function (a, b) { return order.indexOf(a.group) - order.indexOf(b.group); });

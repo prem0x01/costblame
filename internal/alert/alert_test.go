@@ -188,8 +188,83 @@ func TestWatcher_SaysWhenTheCostNeverCameDown(t *testing.T) {
 	x.bill(1, 500, false) // no longer flagged: it became the baseline
 	x.bill(2, 500, false)
 	x.check(2 * time.Hour)
+	x.check(3 * time.Hour)
 	if got := x.dest.kinds(); got != "spike_unexplained spike_over" || !x.dest.got[1].Settled {
-		t.Errorf("%q, settled %v; a cost that stayed high is not back to normal", got, x.dest.got[len(x.dest.got)-1].Settled)
+		t.Fatalf("%q; a cost that stayed high is not back to normal", got)
+	}
+	if a := x.dest.got[1]; a.Days != 3 || a.ExtraUSD != 1200 {
+		t.Errorf("%d days, $%v so far", a.Days, a.ExtraUSD)
+	}
+	x.bill(3, 100, false) // the newest day alone proves nothing
+	if x.check(4 * time.Hour); len(x.dest.got) != 2 {
+		t.Fatalf("got %q", x.dest.kinds())
+	}
+	x.bill(4, 100, false)
+	x.check(5 * time.Hour)
+	if x.check(6 * time.Hour); len(x.dest.got) != 3 || x.dest.got[2].Settled {
+		t.Errorf("it did come down in the end, and that is news once: %q", x.dest.kinds())
+	}
+}
+
+func TestWatcher_ClosedSpikesAreNotNews(t *testing.T) {
+	x := newWorld(t)
+	closeIt := func(d int) {
+		x.must(x.store.CloseSpike(context.Background(), models.Closure{SnapshotID: snapID(d), Reason: models.ClosedPlanned, At: x.now}))
+	}
+	x.bill(0, 500, true)
+	closeIt(0)
+	if got := x.check(time.Hour); got != "" {
+		t.Errorf("sent %q", got)
+	}
+	x.bill(1, 100, false)
+	x.bill(5, 500, true)
+	x.check(2 * time.Hour) // told about this one
+	closeIt(5)
+	x.bill(6, 100, false)
+	x.bill(7, 100, false)
+	if got := x.check(3 * time.Hour); got != "spike_unexplained" {
+		t.Errorf("closed after the alert: got %q", got)
+	}
+}
+
+func TestWatcher_WeeklySummary(t *testing.T) {
+	x := newWorld(t)
+	x.rules = Rules{Weekly: true}
+	today := time.Now().UTC().Truncate(day)
+	monday := today.AddDate(0, 0, -(int(today.Weekday())+6)%7) // this week's
+	at := func(d time.Time) int { return int(d.Sub(day0) / day) }
+	x.now = monday.Add(34 * time.Hour) // Tuesday morning
+	for d := 0; d < at(monday); d++ {
+		if usd := 100.0; d >= at(monday)-5 {
+			x.bill(d, usd+50, d == at(monday)-5) // Wednesday on
+		} else {
+			x.bill(d, usd, false)
+		}
+	}
+	check := func() []models.Alert {
+		x.t.Helper()
+		x.must(x.w.Check(context.Background()))
+		x.out.Flush(context.Background())
+		return x.dest.got
+	}
+	if got := check(); len(got) != 0 {
+		t.Fatalf("Sunday's bill may be incomplete: %+v", got[0].Week)
+	}
+	x.bill(at(monday), 150, false)
+	check()
+	got := check()
+	if len(got) != 1 || got[0].Kind != models.AlertWeekly {
+		t.Fatalf("got %q, want one summary", x.dest.kinds())
+	}
+	w := got[0].Week
+	if w.TotalUSD != 950 || w.PrevUSD != 700 || len(w.Risers) != 1 || w.Risers[0].USD != 950 || len(w.Spikes) != 1 || w.Running != 1 || w.RunningPerDay != 50 {
+		t.Errorf("summary = %+v", *w)
+	}
+	x.dest.got = nil
+	x.now = monday.AddDate(0, 0, 9) // collection stopped; last week is no longer news
+	x.must(x.store.CloseSpike(context.Background(), models.Closure{SnapshotID: snapID(at(monday) - 5), Reason: models.ClosedOther, At: x.now}))
+	if got := check(); len(got) != 0 {
+		t.Errorf("an old week was sent: %+v", got)
 	}
 }
 

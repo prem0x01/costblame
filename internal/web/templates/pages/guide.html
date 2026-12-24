@@ -22,7 +22,9 @@
     <li><strong>Open it</strong> from <a class="plain" href="/">Home</a> or <a class="plain" href="/anomalies">Spikes</a>. The top of the page says how much extra it costs and when it began.</li>
     <li><strong>Check the top suspect.</strong> The labels under each deploy say why it's there: how long before the spike it shipped, and whether it changed that service.</li>
     <li><strong>Decide.</strong> Choose <em>Confirm cause</em> if that deploy did it, or <em>Not this one</em> to rule it out. A confirmed cause raises that author's score on the same service next time.</li>
+    <li><strong>No deploy to blame?</strong> If it was planned, or simply more traffic, <em>close the spike</em> at the bottom of its page and say why. It leaves Home, and whoever looks next sees your reason.</li>
     <li><strong>Fix it</strong> with the person named on the deploy. costblame never changes your code or your cloud.</li>
+    <li><strong>See if it worked.</strong> The spike stays on Home while it costs money, even with a confirmed cause. Once the cost has been back down for two days, it counts as over.</li>
   </ol>
 </section>
 
@@ -47,8 +49,9 @@
   <dl class="terms wide">
     <dt>A likely cause</dt><dd>A service spiked and one deploy is a strong match. Once per deploy, however many days the spike lasts.</dd>
     <dt>No clear cause</dt><dd>A service spiked by $25 a day or more (you can change this) and nothing explains it. Sent about half an hour after the spike is found, so late deploys can still be matched.</dd>
-    <dt>It's over</dt><dd>Sent after two quiet days, with what the spike cost in total. If the cost only <em>settled</em> at a higher level, it says so: after about two weeks costblame treats a new level as normal, but you are still paying for it.</dd>
+    <dt>It's over</dt><dd>Sent after two quiet days, with what the spike cost in total. If the cost stops rising but doesn't come down, you hear that instead, and again if it does later.</dd>
     <dt>The bill can't be read</dt><dd>Sent when checks have failed for half an hour, and again when they work.</dd>
+    <dt>Your week</dt><dd>Off unless you turn it on. What last week cost, what went up most, and where the month is heading. It comes on Tuesday, once Sunday's bill is complete.</dd>
   </dl>
 </section>
 
@@ -65,6 +68,10 @@
     <dt>Needs review</dt><dd>There are suspects, but none was a strong match. A person should look.</dd>
     <dt>Alerted</dt><dd>The top suspect was a strong match. If email or Slack is connected, a message was sent.</dd>
     <dt>No suspect</dt><dd>Nothing shipped near the spike, or costblame wasn't told about it.</dd>
+    <dt>Closed</dt><dd>Someone said what it was, and it wasn't a deploy.</dd>
+    <dt>Normal day</dt><dd>The middle value of the two weeks before a spike, leaving out other spikes.</dd>
+    <dt>Still running</dt><dd>More than half of the rise is still there. <em>Easing off</em> means only the newest day is lower, and that day's bill may not be complete.</dd>
+    <dt>Heading for</dt><dd>What the month will cost if each day left costs the average of the last seven full days.</dd>
   </dl>
 </section>
 

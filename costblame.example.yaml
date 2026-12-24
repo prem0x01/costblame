@@ -136,6 +136,7 @@ notify:
   #   min_extra_usd: 25   # ...costing at least this much more than a usual day
   #   spike_over: true    # an alerted spike has ended
   #   check_failed: true  # the bill can't be read
+  #   weekly: false       # a summary of each week, sent on Tuesday
 
   # Generic outbound webhook — plug in any chat, incident, or automation tool.
   webhook:

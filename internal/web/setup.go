@@ -264,7 +264,7 @@ func (h *Handler) awsView(ctx context.Context, d setupData) awsView {
 func (h *Handler) SetupCost(w http.ResponseWriter, r *http.Request) {
 	d := h.setupBase(r, "cost")
 	d.AWS = h.awsView(r.Context(), d)
-	d.Spend, _ = h.spend(r) // only decoration here: the page works without it
+	d.Spend, _ = h.recentSpend(r) // only decoration here: the page works without it
 	h.render(w, http.StatusOK, "setup_cost.html", d)
 }
 

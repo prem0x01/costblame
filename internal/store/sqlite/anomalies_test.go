@@ -197,15 +197,15 @@ func TestListAnomalies_ShowsEveryAnomalyWithItsState(t *testing.T) {
 
 // The state is computed in SQL (so filtering and paging happen in the database)
 // and by models.StateOf (what the rest of the code uses). They must agree for
-// every combination of edge statuses.
+// every combination of edge statuses, with the spike closed or not.
 func TestAnomalyStateInSQLAgreesWithStateOf(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
 
-	byID := map[uuid.UUID]models.EdgeCounts{}
+	byID, closed := map[uuid.UUID]models.EdgeCounts{}, map[uuid.UUID]bool{}
 	statuses := []models.BlameStatus{models.BlameStatusPending, models.BlameStatusResolved, models.BlameStatusConfirmed, models.BlameStatusDismissed}
-	for mask := 0; mask < 16; mask++ { // every subset of the four statuses
+	for mask := 0; mask < 32; mask++ { // every subset of the four statuses, then again closed
 		snap := anomalyDay(t, s, mask, true)
 		var c models.EdgeCounts
 		for bit, st := range statuses {
@@ -225,17 +225,23 @@ func TestAnomalyStateInSQLAgreesWithStateOf(t *testing.T) {
 			}
 		}
 		byID[snap.ID] = c
+		if mask >= 16 {
+			closed[snap.ID] = true
+			if err := s.CloseSpike(ctx, models.Closure{SnapshotID: snap.ID, Reason: models.ClosedPlanned, By: "priya", At: now}); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 
 	all, err := s.ListAnomalies(ctx, models.AnomalyFilter{Limit: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != 16 {
-		t.Fatalf("anomalies = %d, want 16", len(all))
+	if len(all) != 32 {
+		t.Fatalf("anomalies = %d, want 32", len(all))
 	}
 	for _, a := range all {
-		if want := models.StateOf(byID[a.ID]); a.State != want {
+		if want := models.StateOf(byID[a.ID], closed[a.ID]); a.State != want {
 			t.Errorf("counts %+v: SQL says %q, StateOf says %q", byID[a.ID], a.State, want)
 		}
 		if a.Edges != byID[a.ID] {

@@ -36,6 +36,7 @@ type Store interface {
 	RetryDeliveriesNow(ctx context.Context, now time.Time) error
 	FlaggedDays(ctx context.Context, since time.Time) ([]models.FlaggedDay, error)
 	LatestCostDay(ctx context.Context) (day, readAt time.Time, ok bool, err error)
+	SpendSince(ctx context.Context, from time.Time) ([]models.ServiceDay, error)
 	CostDetails(ctx context.Context, snapshotID uuid.UUID) (models.CostDetails, error)
 	CostSnapshotsByService(ctx context.Context, service string, from, to time.Time) ([]models.CostSnapshot, error)
 }

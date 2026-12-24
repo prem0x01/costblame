@@ -734,10 +734,10 @@ func TestSetup_AlertRules(t *testing.T) {
 		resp, _ := s.do(admin, "POST", "/admin/setup/alerts", v, nil)
 		wantStatus(t, fmt.Sprint(v), resp, 400)
 	}
-	resp, _ := s.do(admin, "POST", "/admin/setup/alerts", url.Values{"unexplained": {"on"}, "min_extra_usd": {"$100"}, "public_url": {"https://cb.example.com/"}}, nil)
+	resp, _ := s.do(admin, "POST", "/admin/setup/alerts", url.Values{"unexplained": {"on"}, "weekly": {"on"}, "min_extra_usd": {"$100"}, "public_url": {"https://cb.example.com/"}}, nil)
 	wantStatus(t, "saving rules", resp, 303)
 	st := s.mgr.Status(ctx)
-	if r := st.AlertRules; !r.Unexplained || r.Over || r.CheckFailed || r.MinExtraUSD != 100 || st.PublicURL != "https://cb.example.com" {
+	if r := st.AlertRules; !r.Unexplained || !r.Weekly || r.Over || r.CheckFailed || r.MinExtraUSD != 100 || st.PublicURL != "https://cb.example.com" {
 		t.Errorf("rules = %+v, address %q", r, st.PublicURL)
 	}
 	// The address comes from an administrator, never from a request.

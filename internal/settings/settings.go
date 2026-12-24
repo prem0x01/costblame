@@ -34,7 +34,7 @@ var Schemas = map[string][]Field{
 	config.SecSlack:  {{Name: "bot_token", Secret: true}, {Name: "signing_secret", Secret: true}, {Name: "channel"}, {Name: "min_confidence"}},
 	config.SecEmail: {{Name: "host"}, {Name: "port"}, {Name: "security"}, {Name: "username"}, {Name: "password", Secret: true},
 		{Name: "from"}, {Name: "to"}},
-	config.SecAlerts: {{Name: "unexplained"}, {Name: "min_extra_usd"}, {Name: "spike_over"}, {Name: "check_failed"}, {Name: "public_url"}},
+	config.SecAlerts: {{Name: "unexplained"}, {Name: "min_extra_usd"}, {Name: "spike_over"}, {Name: "check_failed"}, {Name: "weekly"}, {Name: "public_url"}},
 }
 
 const maxValueLen = 4096
@@ -285,7 +285,7 @@ func (s *Service) Overlay(ctx context.Context, cfg *config.Config) (unreadable m
 	if v, ok, err := get(config.SecAlerts); err != nil {
 		return nil, err
 	} else if ok {
-		r := config.AlertRules{Unexplained: v["unexplained"] == "on", SpikeOver: v["spike_over"] == "on", CheckFailed: v["check_failed"] == "on",
+		r := config.AlertRules{Unexplained: v["unexplained"] == "on", SpikeOver: v["spike_over"] == "on", CheckFailed: v["check_failed"] == "on", Weekly: v["weekly"] == "on",
 			MinExtraUSD: cfg.Notify.Rules.MinExtraUSD}
 		if f, err := strconv.ParseFloat(v["min_extra_usd"], 64); err == nil && f >= 0 {
 			r.MinExtraUSD = f

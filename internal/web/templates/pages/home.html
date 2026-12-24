@@ -18,9 +18,13 @@
   <div class="stage">
     <div class="page-head">
       <div>
-        {{if .OpenCount}}
-        <h1 class="hero"><span class="hero-num" data-roll="extra">{{moneyShort .ExtraPerDay}}</span> <span class="hero-text">a day in extra spend, from {{.OpenCount}} open spike{{if ne .OpenCount 1}}s{{end}}</span></h1>
-        <p class="page-subtitle">That is {{moneyShort .ExtraMonth}} over 30 days if nothing changes.</p>
+        {{$over := minus .OpenCount .Tally.Running}}
+        {{if .Tally.Running}}
+        <h1 class="hero"><span class="hero-num" data-roll="extra">{{moneyShort .Tally.PerDay}}</span> <span class="hero-text">a day in extra spend, from {{.Tally.Running}} spike{{if ne .Tally.Running 1}}s{{end}} still running</span></h1>
+        <p class="page-subtitle">That is {{moneyShort (times30 .Tally.PerDay)}} over 30 days if nothing changes.{{if $over}} {{$over}} more came back down but still need{{if eq $over 1}}s{{end}} a look.{{end}}</p>
+        {{else if .OpenCount}}
+        <h1 class="display">Nothing is running up your bill</h1>
+        <p class="page-subtitle">{{.OpenCount}} spike{{if ne .OpenCount 1}}s{{end}} came back down but still need{{if eq .OpenCount 1}}s{{end}} a look. {{if eq .OpenCount 1}}It{{else}}Together they{{end}} cost {{money .Tally.Extra}} extra.</p>
         {{else if .Status.HasCostSource}}
         <h1 class="display">No open spikes</h1>
         <p class="page-subtitle">{{if .Total}}Every spike so far has been dealt with.{{else}}Every service is costing about what it normally does.{{end}}</p>
@@ -30,7 +34,7 @@
       </div>
       {{if not .Demo}}{{if not .Checked.IsZero}}<span class="checked">Bill checked {{ago .Checked}}</span>{{end}}{{end}}
     </div>
-    {{if .Field}}{{thermalField .Field (link "/anomalies")}}
+    {{if .Field}}{{thermalField .Field (link "")}}
     <p class="field-key"><span class="key-bar"></span>Each line is a service against its own normal day, over the last {{.Field.Slots}} days. The higher and hotter it gets, the further above normal it cost.</p>{{end}}
   </div>
 
@@ -64,7 +68,7 @@
     {{if .Open}}
     <div class="table-wrap">
     <table class="rows-stack">
-      <thead><tr><th>Service</th><th>Last 10 days</th><th class="right">Extra spend</th><th>Likely cause</th><th>Match</th><th>Status</th></tr></thead>
+      <thead><tr><th>Service</th><th>Trend</th><th class="right">Extra spend</th><th>Since then</th><th>Likely cause</th><th>Status</th></tr></thead>
       <tbody>{{range .Open}}{{template "spike_row" .}}{{end}}</tbody>
     </table>
     </div>
@@ -73,7 +77,7 @@
   </section>
   {{end}}
 
-  {{if .Spend}}{{template "spend_chart" .Spend}}{{template "spend_services" .Spend}}{{end}}
+  {{if .Spend}}{{template "spend_chart" .}}{{template "spend_services" .Spend}}{{end}}
 {{end}}
 </div>
 {{end}}
@@ -101,9 +105,18 @@
 {{end}}
 
 {{define "spend_chart"}}
+{{$month := .Month}}
+{{with .Spend}}
 <section class="section">
   <dl class="figures">
+    {{with $month}}
+    {{if .DaysLeft}}
+    <div><dt>{{.Start.Format "January"}} so far</dt><dd>{{money .SoFar}}<span class="sub">{{days .DaysLeft}} to go</span></dd></div>
+    <div><dt>Heading for</dt><dd>{{money .Forecast}}<span class="sub">{{if .Last}}{{versus .Forecast .Last}} {{(.Start.AddDate 0 -1 0).Format "January"}}{{else}}if days keep costing what last week's did{{end}}</span></dd></div>
+    {{else}}<div><dt>{{.Start.Format "January"}}</dt><dd>{{money .SoFar}}{{if .Last}}<span class="sub">{{versus .SoFar .Last}} {{(.Start.AddDate 0 -1 0).Format "January"}}</span>{{end}}</dd></div>{{end}}
+    {{else}}
     <div><dt>Last {{len .Days}} day{{if ne (len .Days) 1}}s{{end}}</dt><dd>{{money .Total}}</dd></div>
+    {{end}}
     <div><dt>Average day</dt><dd>{{money .PerDay}}</dd></div>
     <div><dt>{{day .Latest.Day "DAILY"}}</dt><dd>{{money .Latest.USD}}</dd></div>
   </dl>
@@ -119,13 +132,17 @@
   </details>
 </section>
 {{end}}
+{{end}}
 
 {{define "spend_services"}}
 <section class="section">
-  <h2>Spend by service, last {{len .Days}} day{{if ne (len .Days) 1}}s{{end}}</h2>
+  <div class="section-head">
+    <h2>Spend by service, last {{len .Days}} day{{if ne (len .Days) 1}}s{{end}}</h2>
+    <a class="link-quiet" href="{{link "/services"}}">See every service</a>
+  </div>
   <table class="services">
     <tbody>
-    {{range .Services}}<tr><td class="svc-name" title="{{.Name}}">{{shortService .Name}}</td><td class="svc-bar"><span class="svc-track"><span style="width:{{scoreWidth .Share}}"></span></span></td><td class="right num">{{money .USD}}</td></tr>{{end}}
+    {{range .Services}}<tr><td class="svc-name"><a class="svc-link" href="{{link (servicePath .Name)}}" title="{{.Name}}">{{shortService .Name}}</a></td><td class="svc-bar"><span class="svc-track"><span style="width:{{scoreWidth .Share}}"></span></span></td><td class="right num">{{money .USD}}</td></tr>{{end}}
     {{if .OtherN}}<tr><td class="svc-name">{{.OtherN}} smaller service{{if ne .OtherN 1}}s{{end}}</td><td class="svc-bar"><span class="svc-track"><span style="width:{{scoreWidth .Other.Share}}"></span></span></td><td class="right num">{{money .Other.USD}}</td></tr>{{end}}
     </tbody>
   </table>
@@ -136,13 +153,13 @@
 {{$s := .Spike}}
 <tr class="row-link" data-service="{{$s.Service}}">
   <td><a class="cell-title" href="{{link "/anomalies"}}/{{$s.ID}}" style="view-transition-name:s-{{$s.ID}}">{{$s.Service}}</a><span class="cell-sub">{{day $s.PeriodStart $s.Granularity}}</span></td>
-  <td class="spark-cell hide-s">{{sparkline .History}}</td>
+  <td class="spark-cell hide-s">{{sparkline .Trend}}</td>
   <td class="right num"><strong class="up">{{signedMoney $s.DeltaUSD}}</strong><span class="cell-sub">{{money $s.PrevAmountUSD}} to {{money $s.AmountUSD}}</span></td>
+  <td>{{template "course" .Course}}</td>
   {{with .Top}}
-  <td class="full"><a class="cell-title" href="{{link "/blame"}}/{{.ID}}" title="{{deployTitle .DeployEvent}}">{{deployTitle .DeployEvent}}</a><span class="cell-sub">{{if .DeployEvent}}{{if .DeployEvent.PRAuthor}}@{{.DeployEvent.PRAuthor}}, {{end}}{{deployRef .DeployEvent}}, {{lead .DeployEvent.OccurredAt $s.PeriodStart}}{{end}}</span></td>
-  <td>{{template "confidence" .ConfidenceScore}}</td>
+  <td class="full later"><a class="cell-title" href="{{link "/blame"}}/{{.ID}}" title="{{deployTitle .DeployEvent}}">{{deployTitle .DeployEvent}}</a><span class="cell-sub">{{if .DeployEvent}}{{if .DeployEvent.PRAuthor}}@{{.DeployEvent.PRAuthor}}, {{end}}{{deployRef .DeployEvent}}, {{end}}{{confidenceLabel .ConfidenceScore | lower}}, {{pct .ConfidenceScore}}</span></td>
   {{else}}
-  <td class="full" colspan="2"><span class="muted">{{if .Suspects}}Every suspect was dismissed.{{else if .NoDeploys}}Can't name a suspect until <a class="plain" href="/setup/deploys">deploys are connected</a>.{{else}}No deploy landed close enough to suspect.{{end}}</span></td>
+  <td class="full later"><span class="muted">{{if .Suspects}}Every suspect was dismissed.{{else if .NoDeploys}}Can't name a suspect until <a class="plain" href="/setup/deploys">deploys are connected</a>.{{else}}No deploy landed close enough to suspect.{{end}}</span></td>
   {{end}}
   <td>{{template "state_badge.html" $s.State}}</td>
 </tr>

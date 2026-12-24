@@ -77,8 +77,8 @@ func Describe(a models.Alert) Message {
 
 	case models.AlertOver:
 		if a.Settled {
-			m.Title = a.Service + " has settled at a higher cost"
-			m.Text = fmt.Sprintf("It now costs about %s a day, up from %s, and costblame treats that as normal from here on. If that isn't expected, the cause is still there.", USD(a.NowUSD), USD(a.NormalUSD))
+			m.Title = a.Service + " hasn't come back down"
+			m.Text = fmt.Sprintf("It still costs about %s a day, up from %s. If you expect that, close the spike and say why. If not, the cause is still there.", USD(a.NowUSD), USD(a.NormalUSD))
 		} else {
 			m.Title = "Back to normal: " + a.Service
 			m.Text = fmt.Sprintf("It costs about %s a day again.", USD(a.NowUSD))
@@ -88,7 +88,11 @@ func Describe(a models.Alert) Message {
 			when += " to " + date(a.Day)
 		}
 		fact("Spike", fmt.Sprintf("%s (%s)", when, plural(a.Days, "day")))
-		fact("Extra cost", USD(a.ExtraUSD))
+		extra := "Extra cost"
+		if a.Settled {
+			extra += " so far"
+		}
+		fact(extra, USD(a.ExtraUSD))
 
 	case models.AlertCheckFailed:
 		m.Title = "costblame can't read your cloud bill"
@@ -98,11 +102,53 @@ func Describe(a models.Alert) Message {
 			fact("Last worked", a.Since.UTC().Format("Jan 2, 15:04 UTC"))
 		}
 
+	case models.AlertWeekly:
+		describeWeek(a.Week, &m, fact)
+
 	case models.AlertCheckOK:
 		m.Title = "costblame can read your cloud bill again"
 		m.Text = "Spikes are being watched for as before."
 	}
 	return m
+}
+
+func describeWeek(w *models.WeekSummary, m *Message, fact func(label, value string)) {
+	if w == nil {
+		m.Title = "Your week in cloud spend"
+		return
+	}
+	m.Title = fmt.Sprintf("Your cloud bill last week: %s", USD(w.TotalUSD))
+	m.Text = fmt.Sprintf("That is %s to %s.", date(w.From), date(w.From.AddDate(0, 0, 6)))
+	if w.PrevUSD > 0 {
+		switch p := math.Round((w.TotalUSD - w.PrevUSD) / w.PrevUSD * 100); {
+		case p > 0:
+			m.Title += fmt.Sprintf(" (+%.0f%%)", p)
+			m.Text = fmt.Sprintf("%s to %s cost %s more than the week before.", date(w.From), date(w.From.AddDate(0, 0, 6)), USD(w.TotalUSD-w.PrevUSD))
+		case p < 0:
+			m.Title += fmt.Sprintf(" (%.0f%%)", p)
+			m.Text = fmt.Sprintf("%s to %s cost %s less than the week before.", date(w.From), date(w.From.AddDate(0, 0, 6)), USD(w.PrevUSD-w.TotalUSD))
+		default:
+			m.Text = fmt.Sprintf("%s to %s cost about the same as the week before.", date(w.From), date(w.From.AddDate(0, 0, 6)))
+		}
+	}
+	for i, r := range w.Risers {
+		label := "Went up most"
+		if i > 0 {
+			label = "Then"
+		}
+		fact(label, fmt.Sprintf("%s, %s more (%s to %s)", r.Service, USD(r.USD-r.PrevUSD), USD(r.PrevUSD), USD(r.USD)))
+	}
+	if n := len(w.Spikes); n > 0 {
+		fact("Services that spiked", strings.Join(w.Spikes[:min(n, 5)], ", "))
+	} else {
+		fact("Services that spiked", "None")
+	}
+	if w.Running > 0 {
+		fact("Still running", fmt.Sprintf("%s, costing %s extra a day", plural(w.Running, "spike"), USD(w.RunningPerDay)))
+	}
+	if !w.Month.IsZero() {
+		fact(w.Month.Format("January")+" is heading for", USD(w.ForecastUSD))
+	}
 }
 
 const aiNote = "Written by AI. Check it before acting on it."

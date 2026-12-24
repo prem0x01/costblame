@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/prem0x01/costblame/internal/correlate"
+	"github.com/prem0x01/costblame/internal/spend"
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
@@ -146,8 +147,63 @@ func stateLabel(s models.AnomalyState) string {
 		return "Cause confirmed"
 	case models.AnomalyStateDismissed:
 		return "Dismissed"
+	case models.AnomalyStateClosed:
+		return "Closed"
 	}
 	return string(s)
+}
+
+// courseLabel says where a spike's cost stands.
+func courseLabel(c spend.Course) string {
+	switch c.State {
+	case spend.New:
+		return "Just started"
+	case spend.Easing:
+		return "Easing off"
+	case spend.Over:
+		return "Back down"
+	}
+	return "Still running"
+}
+
+// courseSentence says how a spike went on, on its own page.
+func courseSentence(c spend.Course, state models.AnomalyState) string {
+	known := state == models.AnomalyStateConfirmed
+	switch c.State {
+	case spend.New:
+		return "There is no later day on the bill yet, so it's too early to say if it will last."
+	case spend.Easing:
+		return "The newest day is lower, but that day's bill may not be complete yet."
+	case spend.Over:
+		when := c.End.Format("Mon, Jan 2")
+		if known {
+			return "The cause is confirmed and the cost has been back down since " + when + "."
+		}
+		return "The cost has been back down since " + when + "."
+	}
+	if known {
+		return "The cause is confirmed, but the cost hasn't come down yet."
+	}
+	return "The cost hasn't come down since."
+}
+
+// versus compares two totals: "12% more than", "about the same as".
+func versus(now, before float64) string {
+	p := math.Round((now - before) / before * 100)
+	switch {
+	case before <= 0 || p == 0:
+		return "about the same as"
+	case p > 0:
+		return fmt.Sprintf("%.0f%% more than", p)
+	}
+	return fmt.Sprintf("%.0f%% less than", -p)
+}
+
+func days(n int) string {
+	if n == 1 {
+		return "1 day"
+	}
+	return fmt.Sprintf("%d days", n)
 }
 
 // factorLabel turns a scoring factor's name into what it measures.
@@ -320,6 +376,8 @@ func pageTitle(active string) string {
 	switch active {
 	case "anomalies":
 		return "Spikes"
+	case "services":
+		return "Services"
 	case "deploys":
 		return "Deploys"
 	case "setup":

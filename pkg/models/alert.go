@@ -11,6 +11,7 @@ const (
 	AlertOver        AlertKind = "cost_spike_over"        // a spike that was alerted has ended
 	AlertCheckFailed AlertKind = "cost_check_failed"      // the bill can no longer be read
 	AlertCheckOK     AlertKind = "cost_check_restored"    // ...and now it can again
+	AlertWeekly      AlertKind = "weekly_summary"         // how last week went
 )
 
 // Alert is one thing worth telling people. Which fields are set depends on Kind.
@@ -43,8 +44,32 @@ type Alert struct {
 	// normal; spend did not come back down.
 	Settled bool `json:"settled,omitempty"`
 
+	Week *WeekSummary `json:"week,omitempty"` // AlertWeekly
+
 	Reason string    `json:"reason,omitempty"` // AlertCheckFailed
 	Since  time.Time `json:"since,omitempty"`  // AlertOver: first day; AlertCheckFailed: last good check
+}
+
+// WeekSummary is one Monday-to-Sunday week of spend.
+type WeekSummary struct {
+	From     time.Time     `json:"from"`
+	TotalUSD float64       `json:"total_usd"`
+	PrevUSD  float64       `json:"prev_usd,omitempty"` // the week before; 0 when unknown
+	Risers   []WeekService `json:"risers,omitempty"`   // what went up most, biggest first
+	Spikes   []string      `json:"spikes,omitempty"`   // services that spiked that week
+
+	Running       int     `json:"spikes_running"` // open spikes still costing money
+	RunningPerDay float64 `json:"running_usd_per_day,omitempty"`
+
+	Month       time.Time `json:"month,omitempty"` // zero when there is no forecast
+	ForecastUSD float64   `json:"forecast_usd,omitempty"`
+}
+
+// WeekService is one service's spend in a week and the week before.
+type WeekService struct {
+	Service string  `json:"service"`
+	USD     float64 `json:"usd"`
+	PrevUSD float64 `json:"prev_usd"`
 }
 
 // DeliveryState is where one alert stands with one destination.
@@ -80,5 +105,6 @@ type FlaggedDay struct {
 	CostSnapshot
 	ScoredAt time.Time // when deploys were first weighed; zero if not yet
 	Suspects int
-	Decided  int // suspects alerted, confirmed or ruled out
+	Decided  int  // suspects alerted, confirmed or ruled out
+	Closed   bool // someone closed the spike with a reason
 }

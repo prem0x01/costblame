@@ -1,0 +1,37 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <h1>Services</h1>
+    <p class="page-subtitle">Where the money goes, and which way it's heading. A week here is seven full days, so the newest, unfinished day isn't counted.</p>
+  </div>
+  {{if .Services}}<dl class="figures inline"><div><dt>Last {{days .Days}}</dt><dd>{{money .Total}}</dd></div></dl>{{end}}
+</div>
+
+{{if not .Services}}
+<div class="empty-state">
+  <p>No spend yet</p>
+  {{if .Status.HasCostSource}}<p class="muted">AWS hasn't returned any spend so far. Services show up here once it does.</p>
+  {{else}}<p class="muted">costblame can't read your cloud bill yet.</p>
+  <p><a class="btn btn-solid" href="/setup/cost">Connect your cloud bill</a></p>{{end}}
+</div>
+{{else}}
+<div class="table-wrap">
+<table class="rows-stack services-list">
+  <thead><tr><th>Service</th><th>Trend</th><th class="right">Last 7 days</th><th class="right">Week before</th><th class="right">Normal day</th><th class="right">Last {{days .Days}}</th><th class="right">Spikes</th></tr></thead>
+  <tbody>
+  {{range .Services}}
+  <tr class="row-link">
+    <td><a class="cell-title" href="{{link (servicePath .Name)}}" title="{{.Name}}">{{shortService .Name}}</a>{{if ne (shortService .Name) .Name}}<span class="cell-sub">{{.Name}}</span>{{end}}</td>
+    <td class="spark-cell hide-s">{{sparkline .Trend}}</td>
+    <td class="right num"><strong>{{money .Week}}</strong>{{if .HasPrev}}<span class="cell-sub {{if .Rising}}up{{else if .Falling}}down{{end}}">{{if or .Rising .Falling}}{{signedMoney .Change}}{{else}}steady{{end}}</span>{{end}}</td>
+    <td class="right num hide-s">{{if .HasPrev}}{{money .PrevWeek}}{{else}}<span class="muted">not enough days</span>{{end}}</td>
+    <td class="right num hide-s">{{money .Normal}}</td>
+    <td class="right num hide-s">{{money .Month}}</td>
+    <td class="right num hide-s">{{if .Spikes}}{{.Spikes}}{{else}}<span class="muted">none</span>{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{end}}
+{{end}}

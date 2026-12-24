@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"time"
 
+	"github.com/prem0x01/costblame/internal/spend"
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
@@ -18,8 +20,8 @@ type jumpItem struct {
 	URL   string `json:"url"`
 }
 
-// Jump handles GET /jump: the recent spikes and suspects the command menu
-// searches. The menu filters them in the browser, so opening it costs one
+// Jump handles GET /jump: the services, recent spikes and suspects the command
+// menu searches. The menu filters them in the browser, so opening it costs one
 // request and typing costs none. Pages are already in the sidebar's markup.
 func (h *Handler) Jump(w http.ResponseWriter, r *http.Request) {
 	spikes, err := h.store.ListAnomalies(r.Context(), models.AnomalyFilter{Limit: jumpLimit})
@@ -30,6 +32,11 @@ func (h *Handler) Jump(w http.ResponseWriter, r *http.Request) {
 	edges, err := h.store.ListBlameEdges(r.Context(), models.BlameEdgeFilter{Limit: jumpLimit})
 	if err != nil {
 		http.Error(w, "listing suspects", http.StatusInternalServerError)
+		return
+	}
+	rows, err := h.store.SpendSince(r.Context(), spend.Day(time.Now()).AddDate(0, 0, -servicesDays))
+	if err != nil {
+		http.Error(w, "reading spend", http.StatusInternalServerError)
 		return
 	}
 	items := []jumpItem{}
@@ -48,6 +55,9 @@ func (h *Handler) Jump(w http.ResponseWriter, r *http.Request) {
 			sub += ", suspected in " + shortService(e.CostSnapshot.Service)
 		}
 		items = append(items, jumpItem{"Suspects", deployTitle(e.DeployEvent), sub, h.link("/blame/" + e.ID.String())})
+	}
+	for _, v := range spend.NewSeries(rows).Services() {
+		items = append(items, jumpItem{"Services", shortService(v.Name), money(v.Week) + " in the last 7 days", h.link(servicePath(v.Name))})
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

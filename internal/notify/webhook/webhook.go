@@ -53,6 +53,8 @@ type payload struct {
 	Reason     string           `json:"reason,omitempty"`
 	URL        string           `json:"url,omitempty"`
 
+	Week *models.WeekSummary `json:"week,omitempty"` // weekly_summary only
+
 	Breakdown []models.CostPart `json:"breakdown,omitempty"` // what rose inside the service, biggest first
 }
 
@@ -65,7 +67,7 @@ func (n *Notifier) Send(ctx context.Context, a models.Alert) error {
 	p := payload{
 		Event: a.Kind, Title: m.Title, Narrative: m.Text, Service: a.Service, ChangeURL: a.ChangeURL,
 		DetectedAt: a.At.UTC().Format(time.RFC3339), NormalUSD: a.NormalUSD, ExtraUSD: a.ExtraUSD,
-		Days: a.Days, Settled: a.Settled, Reason: a.Reason, URL: a.URL,
+		Days: a.Days, Settled: a.Settled, Reason: a.Reason, URL: a.URL, Week: a.Week,
 	}
 	if a.Spike != nil {
 		p.DeltaPct, p.AmountUSD = a.Spike.DeltaPct, a.Spike.AmountUSD

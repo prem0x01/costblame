@@ -92,7 +92,7 @@ func TestParseAnomalyStates(t *testing.T) {
 	if err != nil || len(got) != 2 || got[0] != AnomalyStateCandidates || got[1] != AnomalyStateUnblamed {
 		t.Errorf("got %v, %v", got, err)
 	}
-	if all, err := ParseAnomalyStates("all"); err != nil || len(all) != 5 {
+	if all, err := ParseAnomalyStates("all"); err != nil || len(all) != 6 {
 		t.Errorf("all = %v, %v", all, err)
 	}
 	if _, err := ParseAnomalyStates("pending"); err == nil {
@@ -112,9 +112,15 @@ func TestStateOf(t *testing.T) {
 		{EdgeCounts{Dismissed: 2}, AnomalyStateDismissed},
 		{EdgeCounts{Dismissed: 2, Pending: 1}, AnomalyStateCandidates}, // an unreviewed candidate still needs a look
 	} {
-		if got := StateOf(tc.c); got != tc.want {
+		if got := StateOf(tc.c, false); got != tc.want {
 			t.Errorf("StateOf(%+v) = %q, want %q", tc.c, got, tc.want)
 		}
+	}
+	if got := StateOf(EdgeCounts{Pending: 1, Resolved: 1, Dismissed: 1}, true); got != AnomalyStateClosed {
+		t.Errorf("a closed spike is %q", got)
+	}
+	if got := StateOf(EdgeCounts{Confirmed: 1}, true); got != AnomalyStateConfirmed {
+		t.Errorf("a confirmed cause says more than a closed spike, got %q", got)
 	}
 	if (EdgeCounts{Pending: 1, Resolved: 2, Confirmed: 3, Dismissed: 4}).Total() != 10 {
 		t.Error("Total is the sum of the counts")

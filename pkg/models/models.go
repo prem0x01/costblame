@@ -229,11 +229,12 @@ const (
 	AnomalyStateResolved   AnomalyState = "resolved"   // an alert was sent for the top candidate
 	AnomalyStateConfirmed  AnomalyState = "confirmed"  // a person confirmed a candidate
 	AnomalyStateDismissed  AnomalyState = "dismissed"  // every candidate was dismissed
+	AnomalyStateClosed     AnomalyState = "closed"     // a person closed it with a reason other than a deploy
 )
 
 // AllAnomalyStates lists every anomaly state, in the order a reader triages them.
 var AllAnomalyStates = []AnomalyState{
-	AnomalyStateCandidates, AnomalyStateResolved, AnomalyStateUnblamed, AnomalyStateConfirmed, AnomalyStateDismissed,
+	AnomalyStateCandidates, AnomalyStateResolved, AnomalyStateUnblamed, AnomalyStateConfirmed, AnomalyStateDismissed, AnomalyStateClosed,
 }
 
 // ParseAnomalyStates reads a comma-separated list of anomaly states, or "all".
@@ -255,7 +256,7 @@ func ParseAnomalyStates(csv string) ([]AnomalyState, error) {
 			}
 		}
 		if !ok {
-			return nil, fmt.Errorf("unknown state %q (want one of candidates, resolved, unblamed, confirmed, dismissed, or all)", part)
+			return nil, fmt.Errorf("unknown state %q (want one of candidates, resolved, unblamed, confirmed, dismissed, closed, or all)", part)
 		}
 	}
 	return out, nil
@@ -272,13 +273,16 @@ type EdgeCounts struct {
 // Total is the number of candidate edges.
 func (c EdgeCounts) Total() int { return c.Pending + c.Resolved + c.Confirmed + c.Dismissed }
 
-// StateOf derives an anomaly's state from its edge counts: a confirmed edge
-// outranks an alerted one, which outranks unreviewed candidates, which outrank
-// an anomaly whose every candidate was dismissed.
-func StateOf(c EdgeCounts) AnomalyState {
+// StateOf derives an anomaly's state from its edge counts and whether a person
+// closed it: a confirmed edge outranks that, which outranks an alerted edge,
+// which outranks unreviewed candidates, which outrank an anomaly whose every
+// candidate was dismissed.
+func StateOf(c EdgeCounts, closed bool) AnomalyState {
 	switch {
 	case c.Confirmed > 0:
 		return AnomalyStateConfirmed
+	case closed:
+		return AnomalyStateClosed
 	case c.Resolved > 0:
 		return AnomalyStateResolved
 	case c.Pending > 0:
@@ -308,9 +312,10 @@ type BlameEdgeFilter struct {
 
 // AnomalyFilter selects anomalies. Empty States means all states.
 type AnomalyFilter struct {
-	States []AnomalyState
-	Limit  int // 0 = the store's default
-	Offset int
+	States  []AnomalyState
+	Service string // exact name; empty means every service
+	Limit   int    // 0 = the store's default
+	Offset  int
 }
 
 // BlameGraph is the complete causal chain for a single cost anomaly.

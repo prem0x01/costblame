@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/prem0x01/costblame/internal/spend"
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
@@ -117,7 +118,7 @@ func TestCostChartEscapesDeployText(t *testing.T) {
 	spike := daySnap("AWS <Lambda>", start.AddDate(0, 0, 10), 400)
 	evil := &models.DeployEvent{CommitSHA: `<script>x</script>`, PRTitle: `"><img src=x onerror=alert(1)>`, OccurredAt: spike.PeriodStart.Add(-6 * time.Hour)}
 	other := &models.DeployEvent{CommitSHA: "b2b2b2b2", OccurredAt: spike.PeriodStart.Add(-30 * time.Hour)}
-	svg := string(costChart(hist, spike, []models.BlameEdge{{DeployEvent: evil}, {DeployEvent: other}}))
+	svg := string(costChart(hist, spike, []models.BlameEdge{{DeployEvent: evil}, {DeployEvent: other}}, spend.Course{Normal: 100, State: spend.New}))
 
 	for _, bad := range []string{"<script>", "<img", "<Lambda>"} {
 		if strings.Contains(svg, bad) {
@@ -135,22 +136,19 @@ func TestCostChartEscapesDeployText(t *testing.T) {
 func TestCostChartFallsBackToBeforeAfter(t *testing.T) {
 	spike := daySnap("S3", time.Now(), 120)
 	spike.PrevAmountUSD = 40
-	got := string(costChart(nil, spike, nil))
+	got := string(costChart(nil, spike, nil, spend.Course{}))
 	if !strings.Contains(got, "before-after") || !strings.Contains(got, "$120/day") || !strings.Contains(got, "$40/day") {
 		t.Errorf("fallback = %s", got)
 	}
 }
 
-func TestWithSpikeAndBaseline(t *testing.T) {
+func TestWithSpikeAndNiceMax(t *testing.T) {
 	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	spike := daySnap("x", start.AddDate(0, 0, 3), 300)
 	hist := []models.CostSnapshot{daySnap("x", start.AddDate(0, 0, 2), 110), daySnap("x", start, 90), daySnap("x", start.AddDate(0, 0, 1), 100)}
 	pts := withSpike(hist, spike)
 	if len(pts) != 4 || pts[3].AmountUSD != 300 || !pts[0].PeriodStart.Equal(start) {
 		t.Fatalf("withSpike = %+v", pts)
-	}
-	if b, ok := baseline(pts, spike); !ok || b != 100 {
-		t.Errorf("baseline = %v %v, want 100", b, ok)
 	}
 	if niceMax(433, 3) != 450 || niceMax(2900, 3) != 3000 || niceMax(0, 3) != 3 {
 		t.Errorf("niceMax: %v %v %v", niceMax(433, 3), niceMax(2900, 3), niceMax(0, 3))

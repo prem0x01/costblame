@@ -203,8 +203,9 @@ func newField(rows []models.ServiceDay, open []spikeCard) *fieldView {
 	return f
 }
 
-// thermalField draws the field. spikeURL is the address spikes live under.
-func thermalField(f *fieldView, spikeURL string) template.HTML {
+// thermalField draws the field. base is the address of the workspace it links
+// into: "" or "/demo".
+func thermalField(f *fieldView, base string) template.HTML {
 	if f == nil || len(f.Rows) == 0 {
 		return ""
 	}
@@ -236,7 +237,7 @@ func thermalField(f *fieldView, spikeURL string) template.HTML {
 
 	var svg, names, marks, reads strings.Builder
 	for n, r := range f.Rows {
-		base := fieldTop + fieldStep*float64(n)
+		y0 := fieldTop + fieldStep*float64(n)
 		var pts [][2]float64
 		var figs []string
 		for i, u := range r.USD {
@@ -251,22 +252,22 @@ func thermalField(f *fieldView, spikeURL string) template.HTML {
 		d := smooth(pts)
 		area := fmt.Sprintf("%sV%.0fH%.1fz", d, fieldFoot, pts[0][0])
 		fmt.Fprintf(&svg, `<g transform="translate(0 %.0f)"><g class="ridge" data-row="%d" style="--i:%d"><path class="r-mask" d="%s"/><path class="r-heat" d="%s"/><path class="r-line" d="%s"/></g></g>`,
-			base, n, n, area, area, d)
-		fmt.Fprintf(&names, `<span class="f-name" data-row="%d" style="top:%.0fpx" title="%s">%s</span>`, n, base, esc(r.Name), esc(shortService(r.Name)))
+			y0, n, n, area, area, d)
+		fmt.Fprintf(&names, `<a class="f-name" data-row="%d" href="%s" style="top:%.0fpx" title="%s">%s</a>`, n, esc(base+servicePath(r.Name)), y0, esc(r.Name), esc(shortService(r.Name)))
 		if r.Open == nil {
-			fmt.Fprintf(&reads, `<span class="f-read" data-row="%d" style="top:%.0fpx"><b>%s</b><small>a day</small></span>`, n, base, esc(money(r.Normal)))
+			fmt.Fprintf(&reads, `<span class="f-read" data-row="%d" style="top:%.0fpx"><b>%s</b><small>a day</small></span>`, n, y0, esc(money(r.Normal)))
 			continue
 		}
 		o := r.Open
-		y := base
+		y := y0
 		if v := ratio(r, o.Slot); !math.IsNaN(v) {
 			y -= rise(v)
 		}
-		href := esc(spikeURL + "/" + o.ID)
+		href := esc(base + "/anomalies/" + o.ID)
 		fmt.Fprintf(&marks, `<a class="f-mark" data-row="%d" href="%s" style="left:%.2f%%;top:%.1fpx;--x:%.0f" aria-label="Open the %s spike, %s"></a>`,
 			n, href, slotX(o.Slot), y, slotX(o.Slot), esc(r.Name), esc(signedMoney(o.USD)))
 		fmt.Fprintf(&reads, `<a class="f-read hot" data-row="%d" href="%s" style="top:%.0fpx" tabindex="-1"><b>%s</b><small>%s</small></a>`,
-			n, href, base, esc(signedMoney(o.USD)), esc(o.Who))
+			n, href, y0, esc(signedMoney(o.USD)), esc(o.Who))
 	}
 	var dates strings.Builder
 	for i := 0; i < f.Slots; i++ {

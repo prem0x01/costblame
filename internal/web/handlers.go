@@ -12,13 +12,12 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/prem0x01/costblame/internal/api/handlers"
+	"github.com/prem0x01/costblame/internal/spend"
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
-// costHistoryLookback bounds how far back the blame-detail sparkline looks
-// for a service's cost history — enough to show a trend, cheap enough to
-// query on every page view.
-const costHistoryLookback = 14 * 24 * time.Hour
+// chartAfter is how many days past a spike its chart goes: enough to see it end.
+const chartAfter = 30
 
 // Page sizes. The lists are capped, not paged, for now: the page says how many
 // rows match so a truncated list is never mistaken for the whole story.
@@ -42,6 +41,22 @@ type blameListData struct {
 	Tabs     []tab
 	Selected string // the active tab's value
 	Matching int    // edges matching the filter, of which Edges shows the newest
+}
+
+// follow reads a spike's service around the spike, for the chart, and works out
+// how it went on. Missing history isn't fatal: the chart falls back to comparing
+// two days.
+func (h *Handler) follow(r *http.Request, snap *models.CostSnapshot) ([]models.CostSnapshot, spend.Course) {
+	from := snap.PeriodStart.AddDate(0, 0, -spend.NormalDays)
+	history, err := h.store.CostSnapshotsByService(r.Context(), snap.Service, from, snap.PeriodStart.AddDate(0, 0, chartAfter))
+	if err != nil {
+		slog.Warn("web: fetching cost history for the chart", "service", snap.Service, "err", err)
+	}
+	rows, err := h.store.SpendSince(r.Context(), from)
+	if err != nil {
+		slog.Warn("web: reading spend after a spike", "err", err)
+	}
+	return withSpike(history, *snap), spend.NewSeries(rows).Course(*snap)
 }
 
 // blameTabs lists the status filters. "active" (the default) is everything
@@ -98,6 +113,7 @@ type blameDetailData struct {
 	pageBase
 	Edge    *models.BlameEdge
 	History []models.CostSnapshot
+	Course  spend.Course
 	Explain explainView
 }
 
@@ -119,17 +135,10 @@ func (h *Handler) BlameDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The cost-history chart reads the same service's real snapshot history
-	// leading up to this anomaly. Missing history isn't fatal — the template
-	// falls back to a plain message when there aren't enough points to chart.
 	var history []models.CostSnapshot
+	var course spend.Course
 	if edge.CostSnapshot != nil {
-		from := edge.CostSnapshot.PeriodStart.Add(-costHistoryLookback)
-		to := edge.CostSnapshot.PeriodEnd
-		history, err = h.store.CostSnapshotsByService(r.Context(), edge.CostSnapshot.Service, from, to)
-		if err != nil {
-			slog.Warn("web: fetching cost history for detail chart", "service", edge.CostSnapshot.Service, "err", err)
-		}
+		history, course = h.follow(r, edge.CostSnapshot)
 	}
 
 	b := h.base(r, "anomalies")
@@ -140,6 +149,7 @@ func (h *Handler) BlameDetail(w http.ResponseWriter, r *http.Request) {
 		Explain:  ex,
 		Edge:     edge,
 		History:  history,
+		Course:   course,
 	})
 }
 
@@ -154,7 +164,7 @@ func (h *Handler) Setup(w http.ResponseWriter, r *http.Request) {
 // anomaliesData backs templates/pages/anomalies.html.
 type anomaliesData struct {
 	pageBase
-	Anomalies []models.AnomalySummary
+	Anomalies []spikeCard
 	Tabs      []tab
 	Selected  string
 	Matching  int
@@ -173,6 +183,7 @@ var anomalyTabs = []struct {
 	{"unblamed", "No suspect", models.AnomalyStateUnblamed},
 	{"confirmed", "Confirmed", models.AnomalyStateConfirmed},
 	{"dismissed", "Dismissed", models.AnomalyStateDismissed},
+	{"closed", "Closed", models.AnomalyStateClosed},
 }
 
 // AnomalyList handles GET /anomalies. ?state= picks a filter (default "all").
@@ -202,6 +213,17 @@ func (h *Handler) AnomalyList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rows, err := h.spendFor(r, spend.Day(time.Now()), anomalies)
+	if err != nil {
+		http.Error(w, "reading spend", http.StatusInternalServerError)
+		return
+	}
+	series := spend.NewSeries(rows)
+	cards := make([]spikeCard, len(anomalies))
+	for i, a := range anomalies {
+		cards[i] = spikeCard{Spike: a, Course: series.Course(a.CostSnapshot)}
+	}
+
 	total := 0
 	for _, n := range counts {
 		total += n
@@ -219,7 +241,7 @@ func (h *Handler) AnomalyList(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.templates.renderPage(w, "anomalies.html", anomaliesData{
-		pageBase: h.base(r, "anomalies"), Anomalies: anomalies, Tabs: tabs, Selected: selected, Matching: matching,
+		pageBase: h.base(r, "anomalies"), Anomalies: cards, Tabs: tabs, Selected: selected, Matching: matching,
 	})
 }
 
@@ -232,7 +254,9 @@ type anomalyDetailData struct {
 	Edges    []models.BlameEdge // every candidate, best first
 	Suspects []suspectView      // the same, ranked for the cards
 	History  []models.CostSnapshot
-	Baseline float64           // median spend before the spike; 0 when unknown
+	Course   spend.Course    // how it went on
+	Closure  *models.Closure // who closed it and why; nil while it is open
+	Reasons  []models.ClosureReason
 	NoPRData bool              // no suspect carries PR details: suggest a GitHub token
 	HasLinks bool              // a suspect links to its pull request or commit
 	Parts    []models.CostPart // what rose inside the service; empty when unknown
@@ -277,10 +301,12 @@ func (h *Handler) AnomalyDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	history, err := h.store.CostSnapshotsByService(r.Context(), snap.Service, snap.PeriodStart.Add(-costHistoryLookback), snap.PeriodEnd)
+	closure, err := h.store.SpikeClosure(r.Context(), id)
 	if err != nil {
-		slog.Warn("web: fetching cost history for the anomaly chart", "service", snap.Service, "err", err)
+		http.Error(w, "fetching the closure", http.StatusInternalServerError)
+		return
 	}
+	history, course := h.follow(r, snap)
 
 	suspects := make([]suspectView, len(edges))
 	noPR, links := len(edges) > 0, false
@@ -294,13 +320,11 @@ func (h *Handler) AnomalyDetail(w http.ResponseWriter, r *http.Request) {
 			noPR = false
 		}
 	}
-	history = withSpike(history, *snap)
-	base, _ := baseline(history, *snap)
 
 	b, d := h.base(r, "anomalies"), h.details(r, id)
 	h.templates.renderPage(w, "anomaly_detail.html", anomalyDetailData{
-		pageBase: b, Explain: h.explainSpike(b, snap, d, edges), Parts: d.Parts, Anomaly: snap, State: models.StateOf(counts), Counts: counts, Edges: edges,
-		Suspects: suspects, History: history, Baseline: base, NoPRData: noPR, HasLinks: links,
+		pageBase: b, Explain: h.explainSpike(b, snap, d, edges), Parts: d.Parts, Anomaly: snap, State: models.StateOf(counts, closure != nil), Counts: counts, Edges: edges,
+		Suspects: suspects, History: history, Course: course, Closure: closure, Reasons: models.ClosureReasons, NoPRData: noPR, HasLinks: links,
 	})
 }
 

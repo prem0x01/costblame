@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prem0x01/costblame/internal/spend"
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
@@ -24,41 +25,46 @@ const (
 	sparkH = 40.0
 )
 
-// sparkline draws a service's recent spend, ending in the spike. With fewer than
-// two points there is no trend to draw, and it returns nothing.
-func sparkline(snaps []models.CostSnapshot) template.HTML {
-	if len(snaps) < 2 {
+// sparkline draws a service's recent spend, with the days of the spike hot and a
+// dot where it began. With fewer than two points there is no trend to draw, and
+// it returns nothing.
+func sparkline(t trend) template.HTML {
+	n := len(t.USD)
+	if n < 2 {
 		return ""
 	}
 	maxV := 0.0
-	for _, s := range snaps {
-		if s.AmountUSD > maxV {
-			maxV = s.AmountUSD
-		}
+	for _, v := range t.USD {
+		maxV = max(maxV, v)
 	}
 	if maxV == 0 {
 		maxV = 1
 	}
-	step := (sparkW - 8) / float64(len(snaps)-1)
-	pts := make([]string, len(snaps))
-	var lx, ly float64
-	for i, s := range snaps {
-		lx = 4 + step*float64(i)
-		ly = 5 + (sparkH-10)*(1-s.AmountUSD/maxV)
-		pts[i] = fmt.Sprintf("%.1f,%.1f", lx, ly)
+	step := (sparkW - 8) / float64(n-1)
+	at := func(i int) (x, y float64) { return 4 + step*float64(i), 5 + (sparkH-10)*(1-t.USD[i]/maxV) }
+	pts := make([]string, n)
+	for i := range t.USD {
+		x, y := at(i)
+		pts[i] = fmt.Sprintf("%.1f,%.1f", x, y)
 	}
-	return template.HTML(fmt.Sprintf(`<svg class="spark" viewBox="0 0 %.0f %.0f" role="img" aria-label="recent spend trend">`+
-		`<polyline class="spark-line" points="%s"/><polyline class="spark-line spark-rise" points="%s"/><circle class="spark-dot" cx="%.1f" cy="%.1f" r="4"/></svg>`,
-		sparkW, sparkH, strings.Join(pts[:len(pts)-1], " "), strings.Join(pts[len(pts)-2:], " "), lx, ly))
+	var b strings.Builder
+	fmt.Fprintf(&b, `<svg class="spark" viewBox="0 0 %.0f %.0f" role="img" aria-label="recent spend trend"><polyline class="spark-line" points="%s"/>`, sparkW, sparkH, strings.Join(pts, " "))
+	if t.From >= 0 && t.From < n {
+		x, y := at(t.From)
+		fmt.Fprintf(&b, `<polyline class="spark-line spark-rise" points="%s"/><circle class="spark-dot" cx="%.1f" cy="%.1f" r="4"/>`,
+			strings.Join(pts[max(t.From-1, 0):max(t.To, t.From+1)], " "), x, y)
+	}
+	b.WriteString(`</svg>`)
+	return template.HTML(b.String())
 }
 
 // ---- costChart: the spend timeline on the spike and suspect pages ----
 
 // costChart draws the service's spend over time with its normal level, shades
-// the spike's period, and marks each suspect deploy where it landed (the best
+// the days the spike lasted, and marks each suspect deploy where it landed (the best
 // suspect first, with its name). With fewer than three periods of history a line
 // would say nothing, so it compares the normal level with the spike.
-func costChart(history []models.CostSnapshot, spike models.CostSnapshot, suspects []models.BlameEdge) template.HTML {
+func costChart(history []models.CostSnapshot, spike models.CostSnapshot, suspects []models.BlameEdge, course spend.Course) template.HTML {
 	pts := withSpike(history, spike)
 	if len(pts) < 3 {
 		return beforeAfter(spike)
@@ -81,7 +87,18 @@ func costChart(history []models.CostSnapshot, spike models.CostSnapshot, suspect
 	for _, p := range pts {
 		maxV = max(maxV, p.AmountUSD)
 	}
-	maxV = niceMax(maxV*1.1, 3)
+	at := 0 // the spike's own point
+	for i, p := range pts {
+		if p.ID == spike.ID || p.PeriodStart.Equal(spike.PeriodStart) {
+			at = i
+		}
+	}
+	after := at < len(pts)-1
+	room := 1.1
+	if after {
+		room = 1.3 // the spike's figure stands above its point
+	}
+	maxV = niceMax(maxV*room, 3)
 	yAt := func(v float64) float64 { return 100 * (1 - v/maxV) }
 
 	var svg, plot, axis, end strings.Builder
@@ -91,13 +108,15 @@ func costChart(history []models.CostSnapshot, spike models.CostSnapshot, suspect
 		fmt.Fprintf(&axis, `<span style="top:%.1f%%">%s</span>`, yAt(v), esc(moneyShort(v)))
 	}
 
-	// The spike's period.
+	// The days the spike lasted.
 	sx0, sx1 := xAt(spike.PeriodStart), xAt(spike.PeriodEnd)
+	if u := course.Until(); u.After(spike.PeriodEnd) {
+		sx1 = min(xAt(u), 100)
+	}
 	fmt.Fprintf(&svg, `<rect class="cc-spike" x="%.1f" y="0" width="%.1f" height="1000"/>`, 10*sx0, 10*(sx1-sx0))
 
-	// Normal level: the median of the periods before the spike.
 	normal := maxV
-	if base, ok := baseline(pts, spike); ok {
+	if base := course.Normal; at >= 2 {
 		normal = base
 		fmt.Fprintf(&svg, `<line class="cc-base" x1="0" x2="1000" y1="%.1f" y2="%.1f"/>`, 10*yAt(base), 10*yAt(base))
 		fmt.Fprintf(&end, `<span class="cc-normal" style="top:%.1f%%">%s normal</span>`, yAt(base), esc(money(base)))
@@ -114,10 +133,24 @@ func costChart(history []models.CostSnapshot, spike models.CostSnapshot, suspect
 		scrub.R[0] = append(scrub.R[0], money(p.AmountUSD))
 	}
 	d := smooth(line)
-	last := line[len(line)-1]
+	peak, last := line[at], line[len(line)-1]
 	fmt.Fprintf(&svg, `<path class="cc-area" d="%sV1000H%.1fz"/><path class="cc-line" d="%s"/>`, d, line[0][0], d)
-	fmt.Fprintf(&plot, `<i class="cc-peak" style="left:%.2f%%;top:%.2f%%"></i>`, last[0]/10, last[1]/10)
-	fmt.Fprintf(&end, `<b class="cc-peak-label" style="top:%.1f%%">%s</b>`, last[1]/10, esc(money(pts[len(pts)-1].AmountUSD)))
+	fmt.Fprintf(&plot, `<i class="cc-peak" style="left:%.2f%%;top:%.2f%%"></i>`, peak[0]/10, peak[1]/10)
+	if !after {
+		fmt.Fprintf(&end, `<b class="cc-peak-label" style="top:%.1f%%">%s</b>`, last[1]/10, esc(money(spike.AmountUSD)))
+	} else {
+		fmt.Fprintf(&plot, `<b class="cc-peak-label at-peak" style="left:%.2f%%;top:%.2f%%">%s</b>`, peak[0]/10, peak[1]/10, esc(money(spike.AmountUSD)))
+		// Beside the end of the line, clear of the label for normal.
+		y := last[1] / 10
+		if ny := yAt(normal); math.Abs(y-ny) < 9 {
+			y = ny - 9
+		}
+		cls := "cc-now"
+		if course.Running() {
+			cls += " up"
+		}
+		fmt.Fprintf(&end, `<b class="%s" style="top:%.1f%%">%s <small>now</small></b>`, cls, y, esc(money(pts[len(pts)-1].AmountUSD)))
+	}
 
 	// Suspect deploys, worst first so the best one is drawn on top. Only the best
 	// is named: nearby deploys would overlap.
@@ -135,13 +168,21 @@ func costChart(history []models.CostSnapshot, spike models.CostSnapshot, suspect
 			cls, e.ID, x, x, esc(deployRef(e.DeployEvent)+" "+deployTitle(e.DeployEvent)), ref)
 	}
 
-	// X labels: first, middle and last period.
-	for _, i := range []int{0, len(pts) / 2, len(pts) - 1} {
+	// X labels: the first and last period and the spike, or the middle if that is
+	// the last one.
+	marks := []int{0, at, len(pts) - 1}
+	if !after {
+		marks[1] = len(pts) / 2
+	}
+	for k, i := range marks {
+		if k != 1 && math.Abs(scrub.X[i]-scrub.X[marks[1]]) < 9 {
+			continue
+		}
 		fmt.Fprintf(&plot, `<span class="cc-x" style="left:%.2f%%">%s</span>`, scrub.X[i], esc(pts[i].PeriodStart.UTC().Format("Jan 2")))
 	}
 	return template.HTML(fmt.Sprintf(`<div class="cost-chart" role="img" aria-label="%s spend over time, with the spike and suspect deploys marked" data-scrub="%s">`+
 		`<div class="cc-y">%s</div><div class="cc-plot"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none">%s%s</svg>%s</div><div class="cc-end">%s</div></div>`,
-		esc(spike.Service), scrub.attr(), axis.String(), heatDefs("c", 10*yAt(normal), last[1]), svg.String(), plot.String(), end.String()))
+		esc(spike.Service), scrub.attr(), axis.String(), heatDefs("c", 10*yAt(normal), peak[1]), svg.String(), plot.String(), end.String()))
 }
 
 // beforeAfter is the chart for a spike without enough history for a line: two
@@ -234,25 +275,6 @@ func withSpike(history []models.CostSnapshot, spike models.CostSnapshot) []model
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].PeriodStart.Before(out[j].PeriodStart) })
 	return out
-}
-
-// baseline is the median spend of the periods before the spike.
-func baseline(pts []models.CostSnapshot, spike models.CostSnapshot) (float64, bool) {
-	var vals []float64
-	for _, p := range pts {
-		if p.PeriodStart.Before(spike.PeriodStart) {
-			vals = append(vals, p.AmountUSD)
-		}
-	}
-	if len(vals) < 2 {
-		return 0, false
-	}
-	sort.Float64s(vals)
-	m := len(vals) / 2
-	if len(vals)%2 == 1 {
-		return vals[m], true
-	}
-	return (vals[m-1] + vals[m]) / 2, true
 }
 
 // niceMax returns the top of an axis split into n equal parts, chosen so that

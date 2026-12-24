@@ -454,9 +454,10 @@ The server also serves a browser UI on the same port, behind a sign-in (see [Aut
 
 | Page | What it shows |
 |---|---|
-| **Home** (`/`) | The setup steps that are left, then the open spikes with their top suspect, what they add to the bill, and the last 30 days of spend by day and by service. |
-| **Spikes** (`/anomalies`) | Every flagged cost spike with its status, suspects and best score; filter tabs (`?state=`) with counts. |
-| **Spike** (`/anomalies/{id}`) | What happened, what probably caused it, and your decision: **every suspect deploy ranked by confidence, with Confirm and Dismiss on each**, including low-confidence ones. |
+| **Home** (`/`) | The setup steps that are left, then the open spikes with their top suspect, what the ones still running add to the bill each day, where the month is heading, and the last 30 days of spend by day and by service. |
+| **Spikes** (`/anomalies`) | Every flagged cost spike with its status, whether it is still running, what it has cost so far, suspects and best score; filter tabs (`?state=`) with counts. |
+| **Spike** (`/anomalies/{id}`) | What happened, what probably caused it, and your decision: **every suspect deploy ranked by confidence, with Confirm and Dismiss on each**, including low-confidence ones. The chart carries on after the spike, so you can see whether a fix worked. A spike no deploy caused can be **closed with a reason**, and reopened. |
+| **Services** (`/services`, `/services/{name}`) | Every service with its normal day and its week against the week before; and one service in full: 90 days of spend, its spikes and their causes, and the deploys that touched it. |
 | **Suspects** (`/blame`, `/blame/{id}`) | Every suspect across spikes, and one suspect in full: the explanation, the deploy, and each score factor with its weight. |
 | **Deploys** (`/deploys`) | The deploys costblame has been told about, and which cloud services each one touches. |
 | **Setup** (`/setup`) | The guided setup, and afterwards the state of every connection. Administrators change settings; members see the status read-only. |
@@ -555,6 +556,7 @@ notify:                         # every configured destination gets the alert
     min_extra_usd: 25           # ...costing at least this much more than a usual day
     spike_over: true
     check_failed: true          # the bill can't be read
+    weekly: false               # a summary of each week, on Tuesday
   webhook:                      # escape hatch for any other tool
     url: "https://example.com/hooks/costblame"
     min_confidence: 0.65
@@ -605,13 +607,13 @@ Explicit config (YAML or `COSTBLAME_*`) always wins over conventional fallbacks.
 | `GET` | `/api/blame/:id` | Get a single blame edge by its edge ID |
 | `POST` | `/api/blame/:id/confirm` | Mark edge as confirmed (boosts historical scoring) |
 | `POST` | `/api/blame/:id/dismiss` | Mark edge as dismissed (false positive) |
-| `GET` | `/api/anomalies` | List every cost anomaly with its `state`, `edge_counts` and best `top_score`. `?state=` takes a comma-separated list of `candidates`, `resolved`, `unblamed`, `confirmed`, `dismissed`, or `all` (default); `?limit=` (default 50, max 200) and `?offset=` page it |
+| `GET` | `/api/anomalies` | List every cost anomaly with its `state`, `edge_counts` and best `top_score`. `?state=` takes a comma-separated list of `candidates`, `resolved`, `unblamed`, `confirmed`, `dismissed`, `closed`, or `all` (default); `?limit=` (default 50, max 200) and `?offset=` page it |
 | `GET` | `/api/anomalies/:id/blame` | List every candidate blame edge for one anomaly, best first |
 | `GET` | `/healthz` | Health check — returns `ok` (no auth) |
 
 ### Anomaly states
 
-Each anomaly is in exactly one state, summarising its candidate blame edges (a confirmed edge outranks an alerted one, which outranks unreviewed candidates):
+Each anomaly is in exactly one state, summarising its candidate blame edges and whether someone closed it (a confirmed edge outranks a closed spike, which outranks an alerted edge, which outranks unreviewed candidates):
 
 | State | Meaning |
 |---|---|
@@ -619,6 +621,7 @@ Each anomaly is in exactly one state, summarising its candidate blame edges (a c
 | `resolved` | The top candidate scored above the alert threshold and an alert was sent. |
 | `confirmed` | A person confirmed one of the candidates. |
 | `dismissed` | Every candidate was dismissed as a false positive. |
+| `closed` | A person closed it in the UI with a reason other than a deploy. It is no longer scored or alerted about. |
 | `unblamed` | No deploy in the lookback window scored high enough to keep. |
 
 Unknown `status` or `state` values return `400` with the accepted values, and empty pages are `[]`, never `null`. Before this, an anomaly whose only edges were pending dropped out of `/api/anomalies` (which listed only anomalies with *no* edges) and out of `/api/blame` (resolved and confirmed only), so it could not be reviewed anywhere. `GET /api/anomalies` used to return only the unblamed ones; use `?state=unblamed` for that.
@@ -739,9 +742,10 @@ Pull request titles are written by anyone who can open one, so they are passed a
 |---|---|---|
 | Likely cause | `cost_spike` | A service spiked and a deploy that touched it scores 65% or more |
 | No clear cause | `cost_spike_unexplained` | A spike costs at least `min_extra_usd` more than a usual day and nothing explains it 30 minutes after it was found |
-| It's over | `cost_spike_over` | Two days have passed without the spike. `settled` means the cost stayed up and became the new normal |
+| It's over | `cost_spike_over` | The cost has been back down for two days. If instead it stays up, one alert with `settled: true` says so, and another follows if it comes down later |
 | Bill can't be read | `cost_check_failed` | Checks that used to work have failed for 30 minutes |
 | Bill can be read again | `cost_check_restored` | A check works after that |
+| Your week | `weekly_summary` | Off by default (`notify.rules.weekly`). Once a Monday-to-Sunday week is completely billed, normally on Tuesday |
 
 **Alerts & AI** in the UI lists recent alerts and whether each destination got them.
 
@@ -784,7 +788,7 @@ For every other tool — incident management, ticketing, a custom dashboard — 
 
 `breakdown` lists what went up inside the service, biggest first, when it is known: `usage`, `region`, `amount_usd` and `normal_usd`.
 
-Other events use `normal_usd`, `extra_usd`, `days`, `settled` and `reason` where they apply; `title` and `narrative` are always in plain words.
+Other events use `normal_usd`, `extra_usd`, `days`, `settled` and `reason` where they apply, and `weekly_summary` has a `week` object; `title` and `narrative` are always in plain words.
 
 ---
 

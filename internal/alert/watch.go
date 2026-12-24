@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/prem0x01/costblame/internal/spend"
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
@@ -31,6 +32,7 @@ type Rules struct {
 	MinExtraUSD float64 // ...that cost at least this much more than a usual day
 	Over        bool    // an alerted spike has ended
 	CheckFailed bool    // the bill can no longer be read
+	Weekly      bool    // a summary of each week
 }
 
 // Health is how reading the bill is going.
@@ -92,7 +94,7 @@ func (w *Watcher) Check(ctx context.Context) error {
 			return err
 		}
 	}
-	if !rules.Unexplained && !rules.Over {
+	if !rules.Unexplained && !rules.Over && !rules.Weekly {
 		return nil
 	}
 	latest, _, ok, err := w.store.LatestCostDay(ctx)
@@ -102,6 +104,11 @@ func (w *Watcher) Check(ctx context.Context) error {
 	flagged, err := w.store.FlaggedDays(ctx, w.now().Add(-lookback))
 	if err != nil {
 		return err
+	}
+	if rules.Weekly {
+		if err := w.checkWeek(ctx, sent, flagged); err != nil {
+			return err
+		}
 	}
 	for _, sp := range currentSpikes(flagged, sent) {
 		if err := w.checkSpike(ctx, sp, latest, rules); err != nil {
@@ -138,7 +145,8 @@ type spike struct {
 	Service string
 	Days    []models.FlaggedDay // oldest first, never empty
 	Alerted bool                // people were told about it
-	Closed  bool                // ...and told that it ended
+	Settled bool                // ...then that it isn't coming down
+	Ended   bool                // ...and that it ended
 }
 
 func (s spike) first() models.FlaggedDay { return s.Days[0] }
@@ -186,7 +194,8 @@ func currentSpikes(flagged []models.FlaggedDay, sent []models.Alert) []spike {
 			case models.AlertCause, models.AlertUnexplained:
 				sp.Alerted = true
 			case models.AlertOver:
-				sp.Closed = true
+				sp.Settled = sp.Settled || a.Settled
+				sp.Ended = sp.Ended || !a.Settled
 			}
 		}
 		out = append(out, sp)
@@ -200,12 +209,13 @@ func (w *Watcher) checkSpike(ctx context.Context, sp spike, latest time.Time, ru
 	// Two days must have passed: the newest day may still be incomplete, and a
 	// half-read day looks like a recovery.
 	ended := quiet >= 2*day
+	closed := slices.ContainsFunc(sp.Days, func(d models.FlaggedDay) bool { return d.Closed })
 
 	unexplained := rules.Unexplained && !ended && !sp.Alerted &&
 		!last.ScoredAt.IsZero() && w.now().Sub(last.ScoredAt) >= graceForCause &&
 		!slices.ContainsFunc(sp.Days, func(d models.FlaggedDay) bool { return d.Decided > 0 })
-	over := rules.Over && ended && sp.Alerted && !sp.Closed
-	if !unexplained && !over {
+	over := rules.Over && ended && sp.Alerted && !sp.Ended
+	if closed || !unexplained && !over {
 		return nil
 	}
 
@@ -213,11 +223,11 @@ func (w *Watcher) checkSpike(ctx context.Context, sp spike, latest time.Time, ru
 	if err != nil {
 		return err
 	}
-	a := models.Alert{At: w.now().UTC(), Service: sp.Service, Day: last.PeriodStart.UTC(), NormalUSD: f.normal,
+	a := models.Alert{At: w.now().UTC(), Service: sp.Service, Day: last.PeriodStart.UTC(), NormalUSD: f.Normal,
 		URL: "/anomalies/" + last.ID.String()}
 	key := ":" + sp.Service + ":" + last.PeriodStart.UTC().Format("2006-01-02")
 	if unexplained {
-		a.ExtraUSD = last.AmountUSD - f.normal
+		a.ExtraUSD = last.AmountUSD - f.Normal
 		if a.ExtraUSD <= 0 || a.ExtraUSD < rules.MinExtraUSD {
 			return nil
 		}
@@ -230,46 +240,78 @@ func (w *Watcher) checkSpike(ctx context.Context, sp spike, latest time.Time, ru
 		return w.out.Queue(ctx, a)
 	}
 	a.ID, a.Kind = "over"+key, models.AlertOver
-	a.Since = sp.first().PeriodStart.UTC()
-	a.Days = int(last.PeriodStart.Sub(sp.first().PeriodStart)/day) + 1
-	a.ExtraUSD, a.NowUSD = f.extra, f.now
-	// More than half of the rise is still there: it was absorbed, not fixed.
-	a.Settled = f.now > f.normal+(last.AmountUSD-f.normal)/2 && last.AmountUSD > f.normal
+	switch {
+	case f.State == spend.Over:
+	case f.State == spend.Running && !sp.Settled:
+		// It stopped rising but never came down. Say so once; if it does come down
+		// later, that is said too.
+		a.ID, a.Settled = "settled"+key, true
+	default:
+		return nil
+	}
+	a.Since, a.Day = sp.first().PeriodStart.UTC(), f.Until().Add(-day)
+	a.Days, a.ExtraUSD, a.NowUSD = f.Days, f.Extra, f.now
 	return w.out.Queue(ctx, a)
 }
 
+// figures are how a spike went on, as its page tells it.
 type figures struct {
-	normal float64 // a usual day before the spike
-	extra  float64 // spent above that while it lasted
-	now    float64 // the newest day that is certainly complete
+	spend.Course
+	now float64 // the newest day that is certainly complete
 }
 
 func (w *Watcher) figures(ctx context.Context, sp spike, latest time.Time) (figures, error) {
-	first, last := sp.first().PeriodStart, sp.last().PeriodStart
-	snaps, err := w.store.CostSnapshotsByService(ctx, sp.Service, first.Add(-baselineDays*day).UTC(), latest.Add(day).UTC())
+	first := sp.first()
+	rows, err := w.store.SpendSince(ctx, spend.Day(first.PeriodStart).AddDate(0, 0, -spend.NormalDays))
 	if err != nil {
 		return figures{}, err
 	}
-	var f figures
-	var before []float64
-	complete := latest.Add(-day)
-	for _, s := range snaps {
-		if s.PeriodStart.Before(first) && !s.IsAnomaly {
-			before = append(before, s.AmountUSD)
-		}
-		if s.PeriodStart.Equal(complete) {
-			f.now = s.AmountUSD // no row for a day means nothing was spent
-		}
-	}
-	f.normal = sp.first().PrevAmountUSD
-	if n := len(before); n > 0 {
-		slices.Sort(before)
-		f.normal = (before[(n-1)/2] + before[n/2]) / 2
-	}
-	for _, s := range snaps {
-		if !s.PeriodStart.Before(first) && !s.PeriodStart.After(last) {
-			f.extra += max(0, s.AmountUSD-f.normal)
-		}
+	series := spend.NewSeries(rows)
+	f := figures{Course: series.Course(first.CostSnapshot)}
+	if _, usd := series.Daily(sp.Service, latest.Add(-day), latest); len(usd) > 0 {
+		f.now = usd[0]
 	}
 	return f, nil
+}
+
+const (
+	weekRisers = 3
+	// weekStale is how old a finished week may be and still be news.
+	weekStale = 7 * day
+)
+
+// checkWeek raises the summary of the last full week. It waits for a day of the
+// next week to be on the bill, because the newest day may be unfinished: in
+// practice that is Tuesday.
+func (w *Watcher) checkWeek(ctx context.Context, sent []models.Alert, flagged []models.FlaggedDay) error {
+	now := w.now().UTC()
+	rows, err := w.store.SpendSince(ctx, spend.Day(now).Add(-lookback-spend.NormalDays*day))
+	if err != nil {
+		return err
+	}
+	series := spend.NewSeries(rows)
+	week, ok := series.Week()
+	if !ok || week.Total <= 0 || now.Sub(week.Start.Add(7*day)) > weekStale {
+		return nil
+	}
+	id := "week:" + week.Start.Format("2006-01-02")
+	if slices.ContainsFunc(sent, func(a models.Alert) bool { return a.ID == id }) {
+		return nil
+	}
+	sum := &models.WeekSummary{From: week.Start, TotalUSD: week.Total, PrevUSD: week.Prev, Spikes: week.NewSpikes}
+	for _, m := range week.Movers[:min(weekRisers, len(week.Movers))] {
+		sum.Risers = append(sum.Risers, models.WeekService{Service: m.Service, USD: m.USD, PrevUSD: m.Prev})
+	}
+	var running []spend.Tracked
+	for _, d := range flagged {
+		if c := series.Course(d.CostSnapshot); c.Running() && !d.Closed {
+			running = append(running, spend.Tracked{Snap: d.CostSnapshot, Course: c})
+		}
+	}
+	t := spend.Add(running)
+	sum.Running, sum.RunningPerDay = t.Running, t.PerDay
+	if m, ok := series.Month(); ok && m.DaysLeft > 0 {
+		sum.Month, sum.ForecastUSD = m.Start, m.Forecast
+	}
+	return w.out.Queue(ctx, models.Alert{ID: id, Kind: models.AlertWeekly, At: now, Day: week.Start, URL: "/", Week: sum})
 }

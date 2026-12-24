@@ -46,6 +46,7 @@ type rulesView struct {
 	MinExtra    string
 	Over        bool
 	CheckFailed bool
+	Weekly      bool
 	PublicURL   string
 	URLLocked   bool // set by the config file
 }
@@ -75,7 +76,7 @@ func (h *Handler) alertsData(r *http.Request, d *setupData) {
 	av, _ := h.settings.View(ctx, config.SecAlerts)
 	base, _, loopback := publicURL(r)
 	rules := d.Live.AlertRules
-	d.Rules = rulesView{Locked: h.setup.Locked(config.SecAlerts), Unexplained: rules.Unexplained, Over: rules.Over, CheckFailed: rules.CheckFailed,
+	d.Rules = rulesView{Locked: h.setup.Locked(config.SecAlerts), Unexplained: rules.Unexplained, Over: rules.Over, CheckFailed: rules.CheckFailed, Weekly: rules.Weekly,
 		MinExtra: strconv.FormatFloat(rules.MinExtraUSD, 'f', -1, 64), PublicURL: d.Live.PublicURL,
 		URLLocked: d.Live.PublicURL != "" && d.Live.PublicURL != av.Values["public_url"]}
 	if d.Rules.PublicURL == "" && !loopback {
@@ -238,6 +239,7 @@ func (h *Handler) RulesSave(w http.ResponseWriter, r *http.Request) {
 	fail := func(status int, msg string) {
 		d := h.extrasData(r)
 		d.Rules.Unexplained, d.Rules.Over, d.Rules.CheckFailed = onOff("unexplained") == "on", onOff("spike_over") == "on", onOff("check_failed") == "on"
+		d.Rules.Weekly = onOff("weekly") == "on"
 		d.Rules.MinExtra, d.Rules.PublicURL = minExtra, address
 		d.Error, d.Open = msg, "rules"
 		h.render(w, status, "setup_extras.html", d)
@@ -254,7 +256,7 @@ func (h *Handler) RulesSave(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	in := map[string]string{"unexplained": onOff("unexplained"), "min_extra_usd": minExtra, "spike_over": onOff("spike_over"),
-		"check_failed": onOff("check_failed"), "public_url": address}
+		"check_failed": onOff("check_failed"), "weekly": onOff("weekly"), "public_url": address}
 	if err := h.settings.Save(ctx, config.SecAlerts, in, auth.FromContext(ctx).Actor().Name); err != nil {
 		slog.Error("setup: saving alert rules", "err", err)
 		fail(http.StatusInternalServerError, "Something went wrong. Try again.")
