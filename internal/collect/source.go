@@ -28,8 +28,9 @@ type HistorySource interface {
 	CostSource
 
 	// CollectWithHistory is Collect plus the spend before from, one snapshot per
-	// service and day, none of them flagged.
-	CollectWithHistory(ctx context.Context, from, to time.Time) (current, history []models.CostSnapshot, err error)
+	// service and day. Days from judgeFrom on are judged like the period itself;
+	// earlier ones are never flagged.
+	CollectWithHistory(ctx context.Context, from, to, judgeFrom time.Time) (current, history []models.CostSnapshot, err error)
 }
 
 // DetailSource is a CostSource that can say what made one service cost more on

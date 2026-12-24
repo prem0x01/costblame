@@ -32,6 +32,10 @@ const (
 	// before it is dropped from the outbox as stale. The effective limit is
 	// larger when the rescore window is (see alertCutoff).
 	maxAlertAge = 48 * time.Hour
+
+	// maxSpikeAge is how old a spike may be and still be news. Older ones turn up
+	// when a bill is first connected; they are on the pages, but nobody is messaged.
+	maxSpikeAge = 7 * 24 * time.Hour
 )
 
 // EngineStore is the subset of store.Store that the Engine requires.
@@ -364,6 +368,12 @@ func (e *Engine) deliverAlerts(ctx context.Context) {
 	}
 	for _, edge := range pending {
 		if edge.CostSnapshot == nil {
+			continue
+		}
+		if e.now().Sub(edge.CostSnapshot.PeriodEnd) > max(maxSpikeAge, 2*e.rescoreWindow) {
+			if err := e.store.MarkEdgeAlerted(ctx, edge.ID); err != nil {
+				slog.Error("skipping an alert about an old spike", "edge_id", edge.ID, "err", err)
+			}
 			continue
 		}
 		top := edge

@@ -61,6 +61,9 @@ func Describe(a models.Alert) Message {
 		} else if a.Suspects > 1 {
 			m.Text = fmt.Sprintf("%d deploys landed close enough to suspect, but none is a strong match, so someone should take a look.", a.Suspects)
 		}
+		if a.Settled && a.Spike != nil {
+			m.Text = fmt.Sprintf("It began on %s and hasn't come back down. ", date(a.Spike.PeriodStart)) + m.Text
+		}
 		if s := a.Spike; s != nil {
 			fact("Cost", fmt.Sprintf("%s on %s", USD(s.AmountUSD), date(s.PeriodStart)))
 			rose(s, fact)

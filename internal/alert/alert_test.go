@@ -206,6 +206,38 @@ func TestWatcher_SaysWhenTheCostNeverCameDown(t *testing.T) {
 	}
 }
 
+// costblame was off when it began, or the bill came late.
+func TestWatcher_ASpikeFoundLateIsNewsWhileItCostsMoney(t *testing.T) {
+	today := int(time.Now().UTC().Truncate(day).Sub(day0) / day)
+	for name, tt := range map[string]struct {
+		ago   int
+		after float64 // the days since
+		want  string
+	}{
+		"still running": {5, 480, "spike_unexplained"},
+		"over":          {5, 100, ""},
+		"weeks ago":     {15, 480, ""},
+	} {
+		x := newWorld(t)
+		for d := 0; d < today; d++ {
+			switch began := today - tt.ago; {
+			case d < began:
+				x.bill(d, 100, false)
+			case d == began:
+				x.bill(d, 500, true)
+			default:
+				x.bill(d, tt.after, false)
+			}
+		}
+		x.check(time.Hour)
+		if got := x.check(2 * time.Hour); got != tt.want { // and once is enough
+			t.Errorf("%s: got %q, want %q", name, got, tt.want)
+		} else if got != "" && !x.dest.got[0].Settled {
+			t.Errorf("%s: it should say the cost never came down", name)
+		}
+	}
+}
+
 func TestWatcher_ClosedSpikesAreNotNews(t *testing.T) {
 	x := newWorld(t)
 	closeIt := func(d int) {

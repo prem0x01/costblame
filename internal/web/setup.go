@@ -167,6 +167,7 @@ type setupData struct {
 
 	AWS     awsView
 	Spend   *spendView // what was read from the bill, as proof the connection works
+	Found   *foundView
 	Cards   []sourceCard
 	Card    sourceCard // the one source on its own page
 	Slack   simpleView
@@ -265,6 +266,7 @@ func (h *Handler) SetupCost(w http.ResponseWriter, r *http.Request) {
 	d := h.setupBase(r, "cost")
 	d.AWS = h.awsView(r.Context(), d)
 	d.Spend, _ = h.recentSpend(r) // only decoration here: the page works without it
+	d.Found = h.foundSpikes(r)
 	h.render(w, http.StatusOK, "setup_cost.html", d)
 }
 

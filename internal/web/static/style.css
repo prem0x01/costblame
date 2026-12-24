@@ -658,6 +658,7 @@ form:has(input[value=keys]:checked) :is(.when-server, .when-server-inline) { dis
 .result { border: 1px solid var(--ok); border-radius: 16px; background: var(--raise); padding: 22px 24px; margin-bottom: 20px; }
 .result h3 { font-size: 16px; display: flex; gap: 8px; }
 .result .figures { margin: 14px 0; }
+.result .found { margin: 0 0 10px; }
 .tick { color: var(--ok); }
 .result-foot, .step-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .result-foot { flex-direction: row-reverse; justify-content: flex-start; }

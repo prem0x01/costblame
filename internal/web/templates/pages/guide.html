@@ -8,9 +8,9 @@
 <section>
   <h2>From your bill to a name</h2>
   <ol class="flow">
-    <li><b>It reads your bill</b><span>Daily spend per AWS service, from Cost Explorer. The last 30 days set what's normal for each one.</span></li>
+    <li><b>It reads your bill</b><span>Daily spend per AWS service, from Cost Explorer. The 30 days before each day set what's normal for it.</span></li>
     <li><b>It hears about deploys</b><span>GitHub, GitLab or ArgoCD tells costblame each time something ships.</span></li>
-    <li><b>It spots a spike</b><span>A service is flagged when it costs far more than its usual day-to-day swing. New services need about a week of history first.</span></li>
+    <li><b>It spots a spike</b><span>A service is flagged when it costs far more than its usual day-to-day swing. New services need about a week of history first. When you connect your bill, the last 30 days are checked too.</span></li>
     <li><b>It names suspects</b><span>Deploys from the three days before the spike are scored and ranked. A strong match can be sent to you by email or Slack.</span></li>
   </ol>
   {{if .HasDemo}}<p><a class="btn" href="/demo">See all of this in the demo</a></p>{{end}}
@@ -68,7 +68,7 @@
     <dt>Needs review</dt><dd>There are suspects, but none was a strong match. A person should look.</dd>
     <dt>Alerted</dt><dd>The top suspect was a strong match. If email or Slack is connected, a message was sent.</dd>
     <dt>No suspect</dt><dd>Nothing shipped near the spike, or costblame wasn't told about it.</dd>
-    <dt>Closed</dt><dd>Someone said what it was, and it wasn't a deploy.</dd>
+    <dt>Closed</dt><dd>Someone said what it was, and it wasn't a deploy. costblame closes a spike itself if it was already over when you connected your bill.</dd>
     <dt>Normal day</dt><dd>The middle value of the two weeks before a spike, leaving out other spikes.</dd>
     <dt>Still running</dt><dd>More than half of the rise is still there. <em>Easing off</em> means only the newest day is lower, and that day's bill may not be complete.</dd>
     <dt>Heading for</dt><dd>What the month will cost if each day left costs the average of the last seven full days.</dd>

@@ -130,17 +130,22 @@ func (s *CESource) Name() string { return sourceName }
 // Collect fetches per-service costs for the day [from, to) and builds
 // CostSnapshot records, judging each against the days before it.
 func (s *CESource) Collect(ctx context.Context, from, to time.Time) ([]models.CostSnapshot, error) {
-	current, _, err := s.CollectWithHistory(ctx, from, to)
+	current, _, err := s.CollectWithHistory(ctx, from, to, from)
 	return current, err
 }
 
 // CollectWithHistory implements collect.HistorySource: Collect, plus the daily
 // baseline it fetched along the way.
 //
-// Every request is billed, so the day, the day before it and the baseline all
-// come from one request covering the whole window.
-func (s *CESource) CollectWithHistory(ctx context.Context, from, to time.Time) (current, past []models.CostSnapshot, err error) {
-	baselineFrom := from.AddDate(0, 0, -s.lookbackDays)
+// Every request is billed, so the day, the days to judge again and the baseline
+// before the first of them all come from one request covering the whole window.
+//
+// Spikes found in the history carry no tags: those cost a request per day.
+func (s *CESource) CollectWithHistory(ctx context.Context, from, to, judgeFrom time.Time) (current, past []models.CostSnapshot, err error) {
+	if judgeFrom.After(from) {
+		judgeFrom = from
+	}
+	baselineFrom := judgeFrom.AddDate(0, 0, -s.lookbackDays)
 	rows, err := s.fetchCosts(ctx, baselineFrom, to)
 	if err != nil {
 		return nil, nil, fmt.Errorf("fetching costs: %w", err)
@@ -172,7 +177,7 @@ func (s *CESource) CollectWithHistory(ctx context.Context, from, to time.Time) (
 		if days := history[service]; len(days) > 0 {
 			prev = days[len(days)-1].Amount
 		}
-		verdict := s.detector.Assess(history[service], from, amount, prev)
+		verdict := s.detector.Assess(s.before(history[service], len(history[service])), from, amount, prev)
 		if verdict.Learning {
 			learning++
 		}
@@ -206,11 +211,17 @@ func (s *CESource) CollectWithHistory(ctx context.Context, from, to time.Time) (
 			"services", learning, "min_history_days", s.detector.MinHistory)
 	}
 	s.attributeTags(ctx, from, to, snapshots)
-	return snapshots, s.historySnapshots(history), nil
+	return snapshots, s.historySnapshots(history, judgeFrom), nil
 }
 
-// historySnapshots turns the baseline into plain, unflagged snapshots.
-func (s *CESource) historySnapshots(series map[string][]observation) []models.CostSnapshot {
+// before is the baseline for day i of a series: the lookback window up to it.
+func (s *CESource) before(days []observation, i int) []observation {
+	return days[max(0, i-s.lookbackDays):i]
+}
+
+// historySnapshots turns the days before the period into snapshots, judging those
+// from judgeFrom on against the days before each.
+func (s *CESource) historySnapshots(series map[string][]observation, judgeFrom time.Time) []models.CostSnapshot {
 	now := time.Now().UTC()
 	var out []models.CostSnapshot
 	for svc, days := range series {
@@ -228,6 +239,10 @@ func (s *CESource) historySnapshots(series map[string][]observation) []models.Co
 				if prev > 0 {
 					snap.DeltaPct = (o.Amount - prev) / prev * 100
 				}
+			}
+			if !o.Day.Before(judgeFrom) {
+				v := s.detector.Assess(s.before(days, i), o.Day, o.Amount, prev)
+				snap.IsAnomaly, snap.AnomalyScore = v.Anomaly, v.Z
 			}
 			prev = o.Amount
 			out = append(out, snap)

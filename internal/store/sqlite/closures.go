@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -50,4 +51,23 @@ func oneRow(res sql.Result, err error) error {
 		return errors.Join(err, sql.ErrNoRows)
 	}
 	return nil
+}
+
+// CheckedThrough returns the newest day a cost source was checked for spikes, or
+// the zero time if it never was.
+func (s *Store) CheckedThrough(ctx context.Context, source string) (time.Time, error) {
+	var t time.Time
+	err := s.db.QueryRowContext(ctx, `SELECT checked_through FROM cost_checks WHERE source = ?`, source).Scan(&t)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return t.UTC(), err
+}
+
+// SetCheckedThrough records it. It never goes back.
+func (s *Store) SetCheckedThrough(ctx context.Context, source string, day time.Time) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO cost_checks (source, checked_through) VALUES (?, ?)
+		ON CONFLICT(source) DO UPDATE SET checked_through = MAX(checked_through, excluded.checked_through)`, source, day.UTC())
+	return err
 }

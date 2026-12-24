@@ -156,11 +156,11 @@ func (s *Store) SaveCostSnapshots(ctx context.Context, snaps []models.CostSnapsh
 	return tx.Commit()
 }
 
-// SaveCostHistory stores spend from before costblame was watching, so a new
-// connection has a trend to show at once. It is background, never evidence: rows
-// are written as ordinary spend, and a row that was already judged a spike keeps
-// its verdict and figures. Other existing rows get the refreshed amounts, since a
-// billing API keeps settling recent days for a while.
+// SaveCostHistory stores the days before the one being checked, so a new
+// connection has a trend to show at once. It can add a spike but never take one
+// away: a row that was already judged a spike keeps its verdict and figures. Other
+// existing rows get the refreshed amounts, since a billing API keeps settling
+// recent days for a while.
 func (s *Store) SaveCostHistory(ctx context.Context, snaps []models.CostSnapshot) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -173,12 +173,14 @@ func (s *Store) SaveCostHistory(ctx context.Context, snaps []models.CostSnapshot
 			(id, collected_at, period_start, period_end, source, service, region,
 			 tags, amount_usd, prev_amount_usd, delta_usd, delta_pct,
 			 is_anomaly, anomaly_score, granularity)
-		VALUES (?,?,?,?,?,?,?,'{}',?,?,?,?,0,0,?)
+		VALUES (?,?,?,?,?,?,?,'{}',?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			amount_usd      = excluded.amount_usd,
 			prev_amount_usd = excluded.prev_amount_usd,
 			delta_usd       = excluded.delta_usd,
-			delta_pct       = excluded.delta_pct
+			delta_pct       = excluded.delta_pct,
+			is_anomaly      = excluded.is_anomaly,
+			anomaly_score   = excluded.anomaly_score
 		WHERE cost_snapshots.is_anomaly = 0`)
 	if err != nil {
 		return err
@@ -188,7 +190,8 @@ func (s *Store) SaveCostHistory(ctx context.Context, snaps []models.CostSnapshot
 		if _, err := stmt.ExecContext(ctx,
 			snap.ID.String(), snap.CollectedAt, snap.PeriodStart, snap.PeriodEnd,
 			snap.Source, snap.Service, snap.Region,
-			snap.AmountUSD, snap.PrevAmountUSD, snap.DeltaUSD, snap.DeltaPct, string(snap.Granularity),
+			snap.AmountUSD, snap.PrevAmountUSD, snap.DeltaUSD, snap.DeltaPct,
+			boolToInt(snap.IsAnomaly), snap.AnomalyScore, string(snap.Granularity),
 		); err != nil {
 			return err
 		}

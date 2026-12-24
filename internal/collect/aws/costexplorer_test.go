@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -235,7 +236,7 @@ func TestCollectWithHistory_ReturnsTheBaselineWithoutExtraRequests(t *testing.T)
 	if _, err := historySource(plain).Collect(context.Background(), day, day.AddDate(0, 0, 1)); err != nil {
 		t.Fatal(err)
 	}
-	_, history, err := historySource(withHistory).CollectWithHistory(context.Background(), day, day.AddDate(0, 0, 1))
+	_, history, err := historySource(withHistory).CollectWithHistory(context.Background(), day, day.AddDate(0, 0, 1), day)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,6 +249,53 @@ func TestCollectWithHistory_ReturnsTheBaselineWithoutExtraRequests(t *testing.T)
 	for _, h := range history {
 		if h.IsAnomaly || !h.PeriodStart.Before(day) || h.AmountUSD != 100 {
 			t.Errorf("unexpected history row: %+v", h)
+		}
+	}
+}
+
+// A new connection has a month of spikes nobody looked for. They are judged from
+// the same single request, each against the days before it only.
+func TestCollectWithHistory_JudgesEarlierDays(t *testing.T) {
+	day := time.Date(2026, 7, 8, 0, 0, 0, 0, time.UTC)
+	ago := func(n int) time.Time { return day.AddDate(0, 0, -n) }
+	fake := &fakeCE{services: []string{"AmazonEC2", "AWSLambda"}, spend: func(svc string, d time.Time) (float64, bool) {
+		switch {
+		case svc == "AWSLambda": // began three weeks ago: too new to judge for its first week
+			return 80, !d.Before(ago(20))
+		case d.Equal(ago(25)), d.Equal(ago(45)): // the second is before the days to judge
+			return 500, true
+		case !d.Before(ago(10)): // went up and stayed up
+			return 900, true
+		}
+		return 100, true
+	}}
+	current, history, err := historySource(fake).CollectWithHistory(context.Background(), day, day.AddDate(0, 0, 1), ago(29))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fake.calls.Load() != 1 {
+		t.Errorf("requests = %d, want 1", fake.calls.Load())
+	}
+	var spikes []string
+	first := day
+	for _, h := range history {
+		if h.PeriodStart.Before(first) {
+			first = h.PeriodStart
+		}
+		if h.IsAnomaly {
+			spikes = append(spikes, h.Service+h.PeriodStart.Format(" 01-02"))
+		}
+	}
+	sort.Strings(spikes)
+	if want := []string{"AmazonEC2" + ago(25).Format(" 01-02"), "AmazonEC2" + ago(10).Format(" 01-02")}; !slices.Equal(spikes, want) {
+		t.Errorf("spikes = %v, want %v", spikes, want)
+	}
+	if !first.Equal(ago(59)) {
+		t.Errorf("history starts on %v: the first judged day needs a full baseline", first)
+	}
+	for _, c := range current {
+		if c.IsAnomaly {
+			t.Errorf("%s flagged for staying where it was", c.Service)
 		}
 	}
 }
@@ -318,7 +366,7 @@ func TestCollect_NegativeDaysCountAsZero(t *testing.T) {
 		}
 		return 10, true
 	}}
-	snaps, history, err := historySource(fake).CollectWithHistory(context.Background(), day, day.AddDate(0, 0, 1))
+	snaps, history, err := historySource(fake).CollectWithHistory(context.Background(), day, day.AddDate(0, 0, 1), day)
 	if err != nil {
 		t.Fatal(err)
 	}

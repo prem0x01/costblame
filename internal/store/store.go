@@ -23,7 +23,7 @@ type Store interface {
 	// SaveCostSnapshots bulk-upserts cost snapshots (see SaveCostSnapshot).
 	SaveCostSnapshots(ctx context.Context, ss []models.CostSnapshot) error
 
-	// SaveCostHistory stores spend from before costblame was watching. It never
+	// SaveCostHistory stores the days before the one being checked. It never
 	// flags anything, and never changes a snapshot already flagged as a spike.
 	SaveCostHistory(ctx context.Context, ss []models.CostSnapshot) error
 

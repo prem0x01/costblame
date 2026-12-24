@@ -27,7 +27,7 @@
         <p class="page-subtitle">{{.OpenCount}} spike{{if ne .OpenCount 1}}s{{end}} came back down but still need{{if eq .OpenCount 1}}s{{end}} a look. {{if eq .OpenCount 1}}It{{else}}Together they{{end}} cost {{money .Tally.Extra}} extra.</p>
         {{else if .Status.HasCostSource}}
         <h1 class="display">No open spikes</h1>
-        <p class="page-subtitle">{{if .Total}}Every spike so far has been dealt with.{{else}}Every service is costing about what it normally does.{{end}}</p>
+        <p class="page-subtitle">{{if .Total}}Every spike so far is over or has been dealt with.{{else}}Every service is costing about what it normally does.{{end}}</p>
         {{else}}
         <h1>Home</h1>
         {{end}}

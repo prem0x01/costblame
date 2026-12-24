@@ -17,6 +17,7 @@ func TestDescribe(t *testing.T) {
 	}{
 		{models.Alert{Kind: models.AlertUnexplained, Service: "Amazon EC2", ExtraUSD: 380, NormalUSD: 120, Spike: &models.CostSnapshot{AmountUSD: 500, PeriodStart: d(8)}},
 			[]string{"Cost spike with no clear cause: Amazon EC2 is up $380 a day", "no deploy that explains it", "$500 on Jul 8", "$11,400 extra a month"}},
+		{models.Alert{Kind: models.AlertUnexplained, Service: "X", Settled: true, Spike: &models.CostSnapshot{PeriodStart: d(8)}}, []string{"began on Jul 8 and hasn't come back down"}},
 		{models.Alert{Kind: models.AlertUnexplained, Service: "X", Suspects: 1}, []string{"One deploy landed"}},
 		{models.Alert{Kind: models.AlertUnexplained, Service: "X", Suspects: 2, Narrative: "NAT traffic rose.", NarrativeBy: "ollama",
 			Spike: &models.CostSnapshot{Parts: []models.CostPart{{Usage: "NatGateway-Bytes", Region: "eu-west-1", USD: 400, NormalUSD: 10}}}},

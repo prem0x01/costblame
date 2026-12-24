@@ -39,3 +39,22 @@ func TestUntilNextCheck_CountsFromTheLastCheckByAnyone(t *testing.T) {
 		t.Errorf("failed an hour ago: wait %v, want an immediate retry", got)
 	}
 }
+
+func TestJudgeFrom(t *testing.T) {
+	day := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	for name, tt := range map[string]struct {
+		through time.Time
+		want    int // days before day
+	}{
+		"never checked":          {time.Time{}, 29},
+		"checked today":          {day, 2},
+		"checked yesterday":      {day.AddDate(0, 0, -1), 2},
+		"off for a week":         {day.AddDate(0, 0, -8), 7},
+		"off for longer than 30": {day.AddDate(0, 0, -90), 29},
+		"the clock was wrong":    {day.AddDate(0, 0, 5), 2},
+	} {
+		if got := int(day.Sub(judgeFrom(day, tt.through)).Hours() / 24); got != tt.want {
+			t.Errorf("%s: judged from %d days back, want %d", name, got, tt.want)
+		}
+	}
+}

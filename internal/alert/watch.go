@@ -11,6 +11,9 @@ import (
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
+// lateNews is how long after a spike people may still hear of it for the first time.
+const lateNews = 7 * day
+
 const (
 	day = 24 * time.Hour
 
@@ -192,7 +195,7 @@ func currentSpikes(flagged []models.FlaggedDay, sent []models.Alert) []spike {
 			}
 			switch a.Kind {
 			case models.AlertCause, models.AlertUnexplained:
-				sp.Alerted = true
+				sp.Alerted, sp.Settled = true, sp.Settled || a.Settled
 			case models.AlertOver:
 				sp.Settled = sp.Settled || a.Settled
 				sp.Ended = sp.Ended || !a.Settled
@@ -209,9 +212,12 @@ func (w *Watcher) checkSpike(ctx context.Context, sp spike, latest time.Time, ru
 	// Two days must have passed: the newest day may still be incomplete, and a
 	// half-read day looks like a recovery.
 	ended := quiet >= 2*day
+	// Found late, because costblame was off or the bill came late: worth an alert
+	// only if it still costs money.
+	late := ended && w.now().Sub(last.PeriodEnd) <= lateNews
 	closed := slices.ContainsFunc(sp.Days, func(d models.FlaggedDay) bool { return d.Closed })
 
-	unexplained := rules.Unexplained && !ended && !sp.Alerted &&
+	unexplained := rules.Unexplained && (!ended || late) && !sp.Alerted &&
 		!last.ScoredAt.IsZero() && w.now().Sub(last.ScoredAt) >= graceForCause &&
 		!slices.ContainsFunc(sp.Days, func(d models.FlaggedDay) bool { return d.Decided > 0 })
 	over := rules.Over && ended && sp.Alerted && !sp.Ended
@@ -227,6 +233,10 @@ func (w *Watcher) checkSpike(ctx context.Context, sp spike, latest time.Time, ru
 		URL: "/anomalies/" + last.ID.String()}
 	key := ":" + sp.Service + ":" + last.PeriodStart.UTC().Format("2006-01-02")
 	if unexplained {
+		if late && f.State != spend.Running {
+			return nil
+		}
+		a.Settled = late
 		a.ExtraUSD = last.AmountUSD - f.Normal
 		if a.ExtraUSD <= 0 || a.ExtraUSD < rules.MinExtraUSD {
 			return nil

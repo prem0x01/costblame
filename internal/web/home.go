@@ -214,6 +214,33 @@ func (h *Handler) recentSpend(r *http.Request) (*spendView, error) {
 	return newSpendView(rows), nil
 }
 
+// foundView is what the last 30 days held, for the page that connects the bill.
+type foundView struct {
+	Count, Running int
+	Extra          float64
+}
+
+// foundSpikes adds up the spikes of the last 30 days; nil if that can't be read.
+func (h *Handler) foundSpikes(r *http.Request) *foundView {
+	list, err := h.store.ListAnomalies(r.Context(), models.AnomalyFilter{Limit: followMax})
+	if err != nil {
+		return nil
+	}
+	from := spend.Day(time.Now()).AddDate(0, 0, -spendDays)
+	list = slices.DeleteFunc(list, func(a models.AnomalySummary) bool { return a.PeriodStart.Before(from) })
+	rows, err := h.spendFor(r, from, list)
+	if err != nil {
+		return nil
+	}
+	series := spend.NewSeries(rows)
+	tracked := make([]spend.Tracked, len(list))
+	for i, a := range list {
+		tracked[i] = spend.Tracked{Snap: a.CostSnapshot, Course: series.Course(a.CostSnapshot)}
+	}
+	t := spend.Add(tracked)
+	return &foundView{Count: len(list), Running: t.Running, Extra: t.Extra}
+}
+
 // ---- open spikes ----
 
 const (

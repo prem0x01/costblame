@@ -23,6 +23,10 @@
       <div><dt>{{day .Latest.Day "DAILY"}}</dt><dd>{{money .Latest.USD}}</dd></div>
       <div><dt>Last {{len .Days}} days</dt><dd>{{money .Total}}</dd></div>
     </dl>
+    {{with $.Found}}
+    {{if .Count}}<p class="found"><strong>{{.Count}} spike{{if ne .Count 1}}s{{end}} in the last 30 days</strong>, costing {{money .Extra}} extra. {{if .Running}}{{.Running}} {{if eq .Running 1}}is{{else}}are{{end}} still running.{{else}}None is running now.{{end}} <a class="plain" href="/anomalies">See {{if eq .Count 1}}it{{else}}them{{end}}</a></p>
+    {{else}}<p class="found">No spikes in the last 30 days.</p>{{end}}
+    {{end}}
     {{end}}
     <p class="muted">Last checked {{ago $aws.Status.LastSuccess}}{{if .Live.PollInterval}}, then every {{until .Live.PollInterval}}{{end}}.</p>
     <div class="result-foot">

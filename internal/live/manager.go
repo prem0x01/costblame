@@ -29,6 +29,10 @@ import (
 type Store interface {
 	SaveCostSnapshots(ctx context.Context, snaps []models.CostSnapshot) error
 	SaveCostHistory(ctx context.Context, snaps []models.CostSnapshot) error
+	CheckedThrough(ctx context.Context, source string) (time.Time, error)
+	SetCheckedThrough(ctx context.Context, source string, day time.Time) error
+	DeploysBetween(ctx context.Context, from, to time.Time) ([]models.DeployEvent, error)
+	CloseSpike(ctx context.Context, c models.Closure) error
 	UpsertDeployEvent(ctx context.Context, e models.DeployEvent) error
 	RecordDelivery(ctx context.Context, source string, at time.Time) error
 	LastDelivery(ctx context.Context, source string) (time.Time, bool, error)
@@ -530,9 +534,15 @@ func (m *Manager) collectCost(ctx context.Context, src collect.CostSource) error
 	to := time.Now().UTC().Truncate(24 * time.Hour)
 	from := to.Add(-24 * time.Hour)
 	var snaps, history []models.CostSnapshot
-	var err error
+	since := from
+	through, err := m.store.CheckedThrough(ctx, src.Name())
+	if err != nil {
+		slog.Warn("reading how far spend was checked", "err", err)
+		through = from // carry on with the newest day
+	}
 	if hs, ok := src.(collect.HistorySource); ok {
-		snaps, history, err = hs.CollectWithHistory(ctx, from, to)
+		since = judgeFrom(from, through)
+		snaps, history, err = hs.CollectWithHistory(ctx, from, to, since)
 	} else {
 		snaps, err = src.Collect(ctx, from, to)
 	}
@@ -540,8 +550,8 @@ func (m *Manager) collectCost(ctx context.Context, src collect.CostSource) error
 		err = m.store.SaveCostSnapshots(ctx, snaps)
 	}
 	if err == nil && len(history) > 0 {
-		// Only the charts use this: losing it must not fail a good collection.
-		if herr := m.store.SaveCostHistory(ctx, history); herr != nil {
+		// Losing this must not fail a good collection. The next one tries again.
+		if herr := m.savePast(ctx, src.Name(), history, snaps, since, from); herr != nil {
 			slog.Warn("saving earlier spend", "err", herr)
 		}
 	}

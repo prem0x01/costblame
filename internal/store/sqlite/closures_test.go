@@ -68,3 +68,21 @@ func TestCloseAndReopenSpike(t *testing.T) {
 		t.Errorf("the service filter let through %+v", got)
 	}
 }
+
+func TestCheckedThrough(t *testing.T) {
+	ctx, s := context.Background(), newTestStore(t)
+	d := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	is := func(want time.Time) {
+		t.Helper()
+		if got, err := s.CheckedThrough(ctx, "aws"); err != nil || !got.Equal(want) {
+			t.Errorf("checked through %v, %v; want %v", got, err, want)
+		}
+	}
+	is(time.Time{})
+	for _, set := range []time.Time{d, d.AddDate(0, 0, 2), d.AddDate(0, 0, 1)} { // a wrong clock must not take it back
+		if err := s.SetCheckedThrough(ctx, "aws", set); err != nil {
+			t.Fatal(err)
+		}
+	}
+	is(d.AddDate(0, 0, 2))
+}

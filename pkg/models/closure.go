@@ -14,9 +14,11 @@ const (
 	ClosedUsage   ClosureReason = "usage"
 	ClosedManual  ClosureReason = "manual"
 	ClosedOther   ClosureReason = "other"
+	// ClosedPast is costblame's own: the spike had ended before it first looked.
+	ClosedPast ClosureReason = "past"
 )
 
-// ClosureReasons lists the reasons in the order they are offered.
+// ClosureReasons lists the reasons people can give, in the order they are offered.
 var ClosureReasons = []ClosureReason{ClosedPlanned, ClosedUsage, ClosedManual, ClosedOther}
 
 // Label is the reason in words; empty for a reason that doesn't exist.
@@ -30,6 +32,8 @@ func (r ClosureReason) Label() string {
 		return "Changed by hand in AWS"
 	case ClosedOther:
 		return "Something else"
+	case ClosedPast:
+		return "Over before costblame saw it"
 	}
 	return ""
 }

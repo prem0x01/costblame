@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -22,7 +23,7 @@ const maxClosureNote = 200 // characters
 func (h *Handler) CloseSpike(w http.ResponseWriter, r *http.Request) {
 	h.setClosed(w, r, auth.ActionSpikeClosed, func(id uuid.UUID, by string) (string, error) {
 		c := models.Closure{SnapshotID: id, Reason: models.ClosureReason(r.PostFormValue("reason")), Note: cleanNote(r.PostFormValue("note")), By: by, At: time.Now()}
-		if c.Reason.Label() == "" {
+		if !slices.Contains(models.ClosureReasons, c.Reason) {
 			return "", errBadReason
 		}
 		return string(c.Reason), h.store.CloseSpike(r.Context(), c)
