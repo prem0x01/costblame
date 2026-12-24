@@ -51,6 +51,9 @@ cost:
     # Charge types (Cost Explorer RECORD_TYPE) left out of every figure, because no
     # deploy causes them. These are the defaults; use [] to count everything.
     # exclude_charge_types: [Tax, Support, Credit, Refund, Upfront, RIFee, "Recurring reservation fee", SavingsPlanUpfrontFee]
+    # Ask what went up inside a service that spiked: about one extra Cost Explorer
+    # request ($0.01) per spike.
+    # spike_details: true
     # Optional: attribute each anomaly to the team/env whose spend rose, so the
     # tag_match score factor can be used (otherwise it is skipped). Needs the tags
     # activated as cost allocation tags in the Billing console. Costs one extra

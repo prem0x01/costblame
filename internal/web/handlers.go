@@ -232,9 +232,10 @@ type anomalyDetailData struct {
 	Edges    []models.BlameEdge // every candidate, best first
 	Suspects []suspectView      // the same, ranked for the cards
 	History  []models.CostSnapshot
-	Baseline float64 // median spend before the spike; 0 when unknown
-	NoPRData bool    // no suspect carries PR details: suggest a GitHub token
-	HasLinks bool    // a suspect links to its pull request or commit
+	Baseline float64           // median spend before the spike; 0 when unknown
+	NoPRData bool              // no suspect carries PR details: suggest a GitHub token
+	HasLinks bool              // a suspect links to its pull request or commit
+	Parts    []models.CostPart // what rose inside the service; empty when unknown
 	Explain  explainView
 }
 
@@ -296,9 +297,9 @@ func (h *Handler) AnomalyDetail(w http.ResponseWriter, r *http.Request) {
 	history = withSpike(history, *snap)
 	base, _ := baseline(history, *snap)
 
-	b := h.base(r, "anomalies")
+	b, d := h.base(r, "anomalies"), h.details(r, id)
 	h.templates.renderPage(w, "anomaly_detail.html", anomalyDetailData{
-		pageBase: b, Explain: h.explain(b, mainSuspect(edges)), Anomaly: snap, State: models.StateOf(counts), Counts: counts, Edges: edges,
+		pageBase: b, Explain: h.explainSpike(b, snap, d, edges), Parts: d.Parts, Anomaly: snap, State: models.StateOf(counts), Counts: counts, Edges: edges,
 		Suspects: suspects, History: history, Baseline: base, NoPRData: noPR, HasLinks: links,
 	})
 }
@@ -345,7 +346,11 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request, status mo
 		h.templates.renderPartial(w, "suspect_card.html", suspectView{Edge: *edge, Rank: atoiDefault(r.FormValue("rank"), 0)})
 		// Ruling one out can change which suspect the explanation above is about.
 		if edges, err := h.store.BlameEdgesBySnapshot(r.Context(), edge.CostSnapshotID); err == nil {
-			ex := h.explain(h.base(r, "anomalies"), mainSuspect(edges))
+			snap := edge.CostSnapshot
+			if snap == nil {
+				snap = &models.CostSnapshot{ID: edge.CostSnapshotID}
+			}
+			ex := h.explainSpike(h.base(r, "anomalies"), snap, h.details(r, snap.ID), edges)
 			ex.OOB = true
 			h.templates.renderPartial(w, "explain.html", ex)
 		}

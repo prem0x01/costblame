@@ -40,6 +40,7 @@ var funcMap = template.FuncMap{
 	"ago":             ago,
 	"day":             day,
 	"scoreWidth":      scoreWidth,
+	"share":           func(part, whole float64) string { return scoreWidth(part / whole) },
 	"sparkline":       sparkline,
 	"costChart":       costChart,
 	"spendChart":      spendChart,

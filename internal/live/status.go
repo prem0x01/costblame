@@ -200,7 +200,8 @@ func (m *Manager) PreviewNarrative(ctx context.Context) (models.Narrative, error
 // ErrAIBusy means the AI is still writing something else.
 var ErrAIBusy = errors.New("the AI is still writing another explanation")
 
-// Explain asks the AI about any suspect, including ones no alert was sent for.
+// Explain asks the AI about any suspect, including ones no alert was sent for, or
+// about a spike by itself when edge has no deploy.
 // Requests cost money, so there is only ever one at a time.
 func (m *Manager) Explain(ctx context.Context, edge models.BlameEdge) (models.Narrative, error) {
 	if !m.aiMu.TryLock() {
@@ -209,7 +210,7 @@ func (m *Manager) Explain(ctx context.Context, edge models.BlameEdge) (models.Na
 	defer m.aiMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, AIWait)
 	defer cancel()
-	return m.gen.Load().Ask(ctx, edge)
+	return m.gen.Load().Ask(ctx, m.withParts(ctx, edge))
 }
 
 // noteAI remembers how the latest request went, unless the settings have

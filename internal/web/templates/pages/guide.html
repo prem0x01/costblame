@@ -74,6 +74,7 @@
     <dt>My deploys aren't showing up</dt><dd>Open <a class="plain" href="/setup/deploys">Setup, Deploys</a> and pick your tool. The page says whether an event has ever arrived. In GitHub, <em>Settings, Webhooks, Recent Deliveries</em> shows what was sent and what costblame answered.</dd>
     <dt>Suspects never score above 65%</dt><dd>costblame can't tell which services your deploys change. Add an access token on the same page so it can see the changed files.</dd>
     <dt>The bill looks a day behind</dt><dd>It is. AWS publishes costs with a delay, so costblame looks at the most recent complete day.</dd>
+    <dt>A spike has no &ldquo;What went up&rdquo; section</dt><dd>costblame asks AWS for it right after it finds a spike, for spikes up to two weeks old. If it isn't there after the next check, the server log says why.</dd>
     <dt>The total is lower than my AWS bill</dt><dd>Tax, support, credits, refunds and one-off reservation fees are left out, because no deploy causes them and they would look like spikes. <code>cost.aws.exclude_charge_types</code> in the config file changes that.</dd>
   </dl>
 </section>

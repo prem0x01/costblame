@@ -190,6 +190,25 @@ func TestAnomalyDetail_NoCandidatesExplainsWhy(t *testing.T) {
 	}
 }
 
+func TestAnomalyDetail_ShowsWhatRose(t *testing.T) {
+	srv, store := newTestServer(t)
+	snap := seedAnomaly(t, store, "Amazon EC2", 0)
+	page := srv.URL + "/anomalies/" + snap.ID.String()
+	if _, body := get(t, page); strings.Contains(body, "What went up inside") {
+		t.Error("an empty section is shown")
+	}
+	parts := []models.CostPart{{Usage: "NatGateway-Bytes", Region: "eu-west-1", USD: 400, NormalUSD: 100}, {Usage: "<b>odd", USD: 80, NormalUSD: 5}}
+	if err := store.SaveCostDetails(context.Background(), snap, parts, uiBase); err != nil {
+		t.Fatal(err)
+	}
+	_, body := get(t, page)
+	for _, want := range []string{"What went up inside", "Data through NAT gateways", "in eu-west-1", "$300", "width:100%", "width:25%", "&lt;b&gt;odd", "No suspects"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
 func TestAnomalyDetail_BadAndUnknownIDs(t *testing.T) {
 	srv, _ := newTestServer(t)
 	if code, _ := get(t, srv.URL+"/anomalies/not-a-uuid"); code != http.StatusBadRequest {

@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/prem0x01/costblame/internal/notify"
 	"github.com/prem0x01/costblame/pkg/models"
 )
@@ -34,6 +36,7 @@ type Store interface {
 	RetryDeliveriesNow(ctx context.Context, now time.Time) error
 	FlaggedDays(ctx context.Context, since time.Time) ([]models.FlaggedDay, error)
 	LatestCostDay(ctx context.Context) (day, readAt time.Time, ok bool, err error)
+	CostDetails(ctx context.Context, snapshotID uuid.UUID) (models.CostDetails, error)
 	CostSnapshotsByService(ctx context.Context, service string, from, to time.Time) ([]models.CostSnapshot, error)
 }
 
@@ -112,6 +115,15 @@ func (o *Outbox) Queue(ctx context.Context, a models.Alert) error {
 		a.URL = "" // a path alone is no use in a message
 	}
 	o.mu.RUnlock()
+	if a.Spike != nil && a.Spike.Parts == nil {
+		if d, err := o.store.CostDetails(ctx, a.Spike.ID); err != nil {
+			slog.Warn("alerts: reading what rose", "err", err)
+		} else if len(d.Parts) > 0 {
+			spike := *a.Spike
+			spike.Parts = d.Parts
+			a.Spike = &spike
+		}
+	}
 	added, err := o.store.QueueAlert(ctx, a, names, o.now())
 	if err != nil {
 		return fmt.Errorf("queueing alert: %w", err)

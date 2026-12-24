@@ -176,6 +176,9 @@ type AWSCostConfig struct {
 	// of every figure. The default is the ones no deploy causes. An empty list
 	// counts everything. YAML, or a comma-separated environment variable.
 	ExcludeChargeTypes []string `mapstructure:"exclude_charge_types"`
+	// SpikeDetails asks Cost Explorer what rose inside a service that spiked:
+	// about one extra request per spike.
+	SpikeDetails bool `mapstructure:"spike_details"`
 	// TagKeys maps the roles the scorer understands (team, env) to the cost
 	// allocation tag keys used in your AWS account, e.g. {team: Team, env:
 	// Environment}. When set, each anomalous service is annotated with the tag
@@ -378,6 +381,7 @@ func Load(cfgFile string) (*Config, error) {
 	v.SetDefault("cost.aws.region", "us-east-1")
 	v.SetDefault("cost.aws.granularity", "DAILY")
 	v.SetDefault("cost.aws.exclude_charge_types", defaultExcludedCharges)
+	v.SetDefault("cost.aws.spike_details", true)
 	v.SetDefault("sources.github.webhook_secret", "")
 	v.SetDefault("sources.github.token", "")
 	v.SetDefault("sources.github.deploy_workflows", []string{})

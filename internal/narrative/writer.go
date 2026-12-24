@@ -10,7 +10,8 @@ import (
 	"github.com/prem0x01/costblame/pkg/models"
 )
 
-// Provider asks an LLM to explain an edge. Implement it to add another one; the
+// Provider asks an LLM to explain an edge, or only its spike when the edge has no
+// deploy (BuildPrompt covers both). Implement it to add another one; the
 // Writer around it checks the reply and handles failures.
 type Provider interface {
 	Generate(ctx context.Context, edge models.BlameEdge) (string, error)
@@ -62,13 +63,17 @@ func (w *Writer) Ask(ctx context.Context, edge models.BlameEdge) (models.Narrati
 	if w.Provider == nil {
 		return models.Narrative{}, ErrOff
 	}
-	if edge.CostSnapshot == nil || edge.DeployEvent == nil {
-		return models.Narrative{}, fmt.Errorf("narrative: edge %s has no spike or deploy loaded", edge.ID)
+	if edge.CostSnapshot == nil || edge.DeployEvent == nil && len(edge.CostSnapshot.Parts) == 0 {
+		return models.Narrative{}, errors.New("there is nothing to explain it from yet")
 	}
 	raw, err := w.Provider.Generate(ctx, edge)
 	var text string
 	if err == nil {
-		text, err = clean(raw, edge.DeployEvent.PRAuthor)
+		author := ""
+		if edge.DeployEvent != nil {
+			author = edge.DeployEvent.PRAuthor
+		}
+		text, err = clean(raw, author)
 	}
 	if w.Report != nil && !errors.Is(err, context.Canceled) {
 		w.Report(err)

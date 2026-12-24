@@ -52,6 +52,8 @@ type payload struct {
 	Settled    bool             `json:"settled,omitempty"`
 	Reason     string           `json:"reason,omitempty"`
 	URL        string           `json:"url,omitempty"`
+
+	Breakdown []models.CostPart `json:"breakdown,omitempty"` // what rose inside the service, biggest first
 }
 
 // Name implements notify.Notifier.
@@ -67,6 +69,7 @@ func (n *Notifier) Send(ctx context.Context, a models.Alert) error {
 	}
 	if a.Spike != nil {
 		p.DeltaPct, p.AmountUSD = a.Spike.DeltaPct, a.Spike.AmountUSD
+		p.Breakdown = a.Spike.Parts
 	}
 	if e := a.Edge; e != nil {
 		if e.ConfidenceScore < n.minScore {

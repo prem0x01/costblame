@@ -120,11 +120,11 @@
   <details class="source" id="ai" {{if or .Preview (eq .Open "llm") (and (not .Open) .LLM.Configured)}}open{{end}}>
     <summary><span class="source-title">AI-written explanations</span>
       {{if .LLM.Failing}}<span class="pill pill-need">Not working</span>{{else if .LLM.Configured}}<span class="pill pill-done">On</span>{{else}}<span class="pill pill-neutral">Off</span>{{end}}</summary>
-    <p class="muted">Optional. Everything works without it: finding spikes and scoring deploys never uses AI. Turn it on and alerts come with a short written explanation, and every spike page gets an <strong>Explain with AI</strong> button.</p>
+    <p class="muted">Optional. Everything works without it: finding spikes and scoring deploys never uses AI. Turn it on and alerts come with a short written explanation, and every spike page gets an <strong>Explain with AI</strong> button, also when no deploy explains the spike.</p>
     {{if .LLM.Failing}}<div class="form-error" role="alert">{{.LLM.Failing}} Until this works, alerts use a fixed sentence.</div>{{end}}
     {{if .LLM.Problem}}<div class="form-error" role="alert">{{.LLM.Problem}}</div>{{end}}
     <details class="more"><summary>What is sent to the provider?</summary>
-      <p class="muted">For each explanation: the AWS service, what it cost, its cost tags, the pull request's title, author and team, the repository, when it was deployed, up to five changed file names, and the reasons for the score. Never your code or your AWS keys. With Ollama on your own server, nothing leaves it.</p>
+      <p class="muted">For each explanation: the AWS service, what it cost, its cost tags and which kinds of usage in which region went up. If a deploy is a suspect, also the pull request's title, author and team, the repository, when it was deployed, up to five changed file names, and the reasons for the score. Never your code or your AWS keys. With Ollama on your own server, nothing leaves it.</p>
     </details>
     {{if .LLM.Locked}}<p class="muted">Set by your config file or environment.</p>
     {{else if .CanEdit}}

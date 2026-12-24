@@ -32,6 +32,15 @@ type HistorySource interface {
 	CollectWithHistory(ctx context.Context, from, to time.Time) (current, history []models.CostSnapshot, err error)
 }
 
+// DetailSource is a CostSource that can say what made one service cost more on
+// one day. It may cost a request, so it is only asked about spikes.
+type DetailSource interface {
+	CostSource
+
+	// Details returns the parts of the service's cost that rose, biggest first.
+	Details(ctx context.Context, service string, day time.Time) ([]models.CostPart, error)
+}
+
 // DeploySource provides a stream of deployment events.
 // Implementations are either webhook receivers (push model) or API pollers (pull model).
 type DeploySource interface {

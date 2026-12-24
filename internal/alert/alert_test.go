@@ -159,6 +159,28 @@ func TestWatcher_AnUnexplainedSpikeFromStartToEnd(t *testing.T) {
 	}
 }
 
+// What rose goes into the alert, and so does an explanation if there is one. No
+// explanation never holds the alert back.
+func TestWatcher_SaysWhatRose(t *testing.T) {
+	for _, text := range []string{"NAT traffic rose.", ""} {
+		x, asked := newWorld(t), 0
+		x.w.Explain = func(_ context.Context, s models.CostSnapshot) models.Narrative {
+			asked++
+			return models.Narrative{Text: text}
+		}
+		snap := x.bill(0, 480, true)
+		x.must(x.store.SaveCostDetails(context.Background(), snap, []models.CostPart{{Usage: "NatGateway-Bytes", USD: 390}}, x.now))
+		x.check(time.Hour)
+		x.check(time.Hour)
+		if len(x.dest.got) != 1 || asked != 1 {
+			t.Fatalf("%d alerts, explained %d times", len(x.dest.got), asked)
+		}
+		if a := x.dest.got[0]; a.Narrative != text || len(a.Spike.Parts) != 1 || a.Spike.Parts[0].USD != 390 {
+			t.Errorf("alert = %+v, spike %+v", a, a.Spike)
+		}
+	}
+}
+
 func TestWatcher_SaysWhenTheCostNeverCameDown(t *testing.T) {
 	x := newWorld(t)
 	x.bill(0, 500, true)

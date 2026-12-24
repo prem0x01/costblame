@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/prem0x01/costblame/internal/api"
 	"github.com/prem0x01/costblame/internal/api/handlers"
 	"github.com/prem0x01/costblame/internal/auth"
@@ -641,6 +643,34 @@ func TestSetup_AIExplanations(t *testing.T) {
 		t.Error("the setup page doesn't say that the AI stopped working")
 	}
 	set("Lambda rose.", 200)
+
+	// A spike without a suspect is explained from what rose, once that is known.
+	alone := *e.CostSnapshot
+	alone.ID, alone.Service = uuid.New(), "Amazon EC2"
+	must(t, s.store.SaveCostSnapshots(context.Background(), []models.CostSnapshot{alone}))
+	page := "/anomalies/" + alone.ID.String()
+	if _, body := s.do(member, "GET", page, nil, nil); strings.Contains(body, "Explain with AI") {
+		t.Error("offers to explain a spike nothing is known about")
+	}
+	if resp, _ := s.do(member, "POST", page+"/explain", url.Values{}, nil); resp.StatusCode != http.StatusConflict {
+		t.Errorf("explaining it anyway: %d", resp.StatusCode)
+	}
+	must(t, s.store.SaveCostDetails(context.Background(), alone, []models.CostPart{{Usage: "NatGateway-Bytes", USD: 90}}, time.Now()))
+	if _, body := s.do(member, "GET", page, nil, nil); !strings.Contains(body, page+"/explain") {
+		t.Error("no button on a spike without suspects")
+	}
+	if _, body := s.do(member, "POST", page+"/explain", url.Values{}, nil); !strings.Contains(body, "Lambda rose.") || !strings.Contains(body, "Written by AI") {
+		t.Errorf("explaining a spike:\n%s", body)
+	}
+	if _, body := s.do(member, "GET", page, nil, nil); !strings.Contains(body, "Lambda rose.") {
+		t.Error("the spike's explanation was not kept")
+	}
+	resp, err := http.Post(s.srv.URL+page+"/explain", "application/x-www-form-urlencoded", nil)
+	must(t, err)
+	resp.Body.Close()
+	if resp.StatusCode == 200 && !strings.Contains(resp.Request.URL.Path, "login") {
+		t.Error("someone signed out could use the AI")
+	}
 
 	// The saved key only goes where it was entered for.
 	on.Set("api_key", "")

@@ -31,6 +31,19 @@ var demoServices = []demoService{
 	{"Amazon Simple Queue Service", 12},
 }
 
+// demoParts are the kinds of usage behind each service's spikes: each one's part
+// of a normal day and of the rise.
+var demoParts = map[string][]struct {
+	usage        string
+	normal, rise float64
+}{
+	"AWS Lambda":                             {{"Lambda-Provisioned-Concurrency", 0, 0.84}, {"Lambda-Provisioned-GB-Second", 0, 0.11}, {"Lambda-GB-Second", 0.78, 0.05}},
+	"Amazon DynamoDB":                        {{"WriteRequestUnits", 0.45, 0.71}, {"TimedStorage-ByteHrs", 0.2, 0.18}, {"ReadRequestUnits", 0.35, 0.11}},
+	"Amazon CloudFront":                      {{"US-DataTransfer-Out-Bytes", 0.7, 0.92}, {"US-Requests-Tier2-HTTPS", 0.3, 0.08}},
+	"Amazon Relational Database Service":     {{"RDS:StorageIOUsage", 0.08, 0.88}, {"InstanceUsage:db.r6g.xlarge", 0.8, 0.12}},
+	"Amazon Elastic Compute Cloud - Compute": {{"BoxUsage:m7i.2xlarge", 0, 0.93}, {"BoxUsage:m6i.large", 0.4, 0.07}},
+}
+
 // demoSpike multiplies a service's spend on a day (days ago, 0 = today).
 type demoSpike struct {
 	service string
@@ -188,6 +201,28 @@ func seed(ctx context.Context, store *sqlitestore.Store, now time.Time) error {
 		return nil
 	}
 
+	// What went up inside each spike's service, as shares of the rise.
+	saveParts := func(snaps []models.CostSnapshot) error {
+		for _, s := range snaps {
+			var parts []models.CostPart
+			region := s.Region
+			if s.Service == "Amazon CloudFront" { // it isn't billed by region
+				region = ""
+			}
+			for _, p := range demoParts[s.Service] {
+				normal := math.Round(s.PrevAmountUSD*p.normal*100) / 100
+				parts = append(parts, models.CostPart{Usage: p.usage, Region: region, NormalUSD: normal,
+					USD: math.Round((normal+s.DeltaUSD*p.rise)*100) / 100})
+			}
+			if s.IsAnomaly && parts != nil {
+				if err := store.SaveCostDetails(ctx, s, parts, now); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+
 	engine := correlate.NewEngine(store, &narrative.Writer{}, demoNotifier{}, time.Minute, 0.10).WithRescoreWindow(0)
 
 	// Round 1: history and the older spike, scored and confirmed.
@@ -198,6 +233,9 @@ func seed(ctx context.Context, store *sqlitestore.Store, now time.Time) error {
 		}
 	}
 	if err := store.SaveCostSnapshots(ctx, history); err != nil {
+		return err
+	}
+	if err := saveParts(history); err != nil {
 		return err
 	}
 	if err := saveDeploys(func(d demoDeploy) bool { return d.daysAgo >= 10 }); err != nil {
@@ -220,6 +258,9 @@ func seed(ctx context.Context, store *sqlitestore.Store, now time.Time) error {
 		}
 	}
 	if err := store.SaveCostSnapshots(ctx, rest); err != nil {
+		return err
+	}
+	if err := saveParts(rest); err != nil {
 		return err
 	}
 	if err := saveDeploys(func(d demoDeploy) bool { return d.daysAgo < 10 }); err != nil {

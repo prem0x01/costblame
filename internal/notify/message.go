@@ -35,6 +35,7 @@ func Describe(a models.Alert) Message {
 			}
 			m.Text = fmt.Sprintf("%s cost %s on %s, up from %s the day before.", a.Service, USD(s.AmountUSD), date(s.PeriodStart), USD(s.PrevAmountUSD))
 			fact("Cost", fmt.Sprintf("%s on %s (was %s)", USD(s.AmountUSD), date(s.PeriodStart), USD(s.PrevAmountUSD)))
+			rose(s, fact)
 		}
 		if e := a.Edge; e != nil {
 			if e.Narrative != "" {
@@ -48,7 +49,7 @@ func Describe(a models.Alert) Message {
 			}
 			fact("Confidence", fmt.Sprintf("%.0f%%", e.ConfidenceScore*100))
 			if e.Narrative != "" && e.NarrativeBy != "" {
-				fact("Explanation", "Written by AI. Check it before acting on it.")
+				fact("Explanation", aiNote)
 			}
 		}
 
@@ -62,9 +63,17 @@ func Describe(a models.Alert) Message {
 		}
 		if s := a.Spike; s != nil {
 			fact("Cost", fmt.Sprintf("%s on %s", USD(s.AmountUSD), date(s.PeriodStart)))
+			rose(s, fact)
 		}
 		fact("Usual day", USD(a.NormalUSD))
 		fact("If it continues", USD(a.ExtraUSD*30)+" extra a month")
+		if a.Narrative != "" {
+			m.Text = a.Narrative
+			if a.Suspects > 0 {
+				fact("Possible deploys", fmt.Sprintf("%d, none a strong match", a.Suspects))
+			}
+			fact("Explanation", aiNote)
+		}
 
 	case models.AlertOver:
 		if a.Settled {
@@ -94,6 +103,21 @@ func Describe(a models.Alert) Message {
 		m.Text = "Spikes are being watched for as before."
 	}
 	return m
+}
+
+const aiNote = "Written by AI. Check it before acting on it."
+
+// rose names the part of the service that rose most.
+func rose(s *models.CostSnapshot, fact func(label, value string)) {
+	if len(s.Parts) == 0 {
+		return
+	}
+	p := s.Parts[0]
+	v := p.Label()
+	if p.Region != "" {
+		v += " in " + p.Region
+	}
+	fact("What rose most", fmt.Sprintf("%s, %s more than usual", v, USD(p.ExtraUSD())))
 }
 
 // change names a deploy for a person.

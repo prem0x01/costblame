@@ -15,12 +15,29 @@
   {{costChart .History $a .Edges}}
 </div>
 
+{{if .Parts}}
 <section class="section">
   <div class="section-head">
-    <h2>What probably caused it</h2>
+    <h2>What went up inside {{shortService $a.Service}}</h2>
+    <p class="muted">Next to what each part cost on a usual day in the week before.</p>
+  </div>
+  <ul class="parts enter">
+    {{$top := (index .Parts 0).ExtraUSD}}
+    {{range .Parts}}<li>
+      <span class="part-name">{{.Label}}{{if .Region}} <span class="muted">in {{.Region}}</span>{{end}}{{if ne .Label .Usage}}<code>{{.Usage}}</code>{{end}}</span>
+      <span class="svc-track"><span style="width:{{share .ExtraUSD $top}}"></span></span>
+      <span class="part-cost"><strong class="up">{{signedMoney .ExtraUSD}}</strong> <span class="muted">{{money .NormalUSD}} &rarr; {{money .USD}}</span></span>
+    </li>{{end}}
+  </ul>
+</section>
+{{end}}
+
+<section class="section">
+  <div class="section-head">
+    <h2>What {{if .Edges}}probably{{else}}might have{{end}} caused it</h2>
     {{if .Edges}}<p class="muted">{{if .Counts.Pending}}{{.Counts.Pending}} still need{{if eq .Counts.Pending 1}}s{{end}} a decision. {{end}}Confirm the deploy that did it and rule out the rest.</p>{{end}}
   </div>
-  {{if .Edges}}{{template "explain.html" .Explain}}{{end}}
+  {{if or .Explain.About .Edges}}{{template "explain.html" .Explain}}{{end}}
   {{if and (not .Edges) (not .Status.HasDeploySource)}}
     <div class="empty-state">
       <p>costblame doesn't know where you deploy yet</p>

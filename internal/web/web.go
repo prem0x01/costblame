@@ -27,6 +27,8 @@ type Store interface {
 	DeployCount(ctx context.Context) (int, error)
 	RecentAlerts(ctx context.Context, limit int) ([]models.AlertRecord, error)
 	SetNarrative(ctx context.Context, id uuid.UUID, n models.Narrative) error
+	CostDetails(ctx context.Context, snapshotID uuid.UUID) (models.CostDetails, error)
+	SetSpikeNarrative(ctx context.Context, snapshotID uuid.UUID, n models.Narrative) error
 }
 
 // Handler serves the costblame HTML UI.

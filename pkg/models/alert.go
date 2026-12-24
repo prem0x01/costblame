@@ -32,6 +32,9 @@ type Alert struct {
 	ChangeURL string        `json:"change_url,omitempty"` // AlertCause: the pull request or commit
 	Suspects  int           `json:"suspects,omitempty"`   // AlertUnexplained: weak candidates found
 
+	Narrative   string `json:"narrative,omitempty"` // AlertUnexplained: what the AI made of it, if it is on
+	NarrativeBy string `json:"narrative_by,omitempty"`
+
 	NormalUSD float64 `json:"normal_usd,omitempty"` // a usual day before the spike
 	ExtraUSD  float64 `json:"extra_usd,omitempty"`  // AlertUnexplained: per day; AlertOver: in total
 	Days      int     `json:"days,omitempty"`       // AlertOver: how long it lasted

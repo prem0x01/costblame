@@ -501,6 +501,7 @@ cost:
     # Charge types (Cost Explorer RECORD_TYPE) left out of every figure. These are
     # the defaults; [] counts everything.
     exclude_charge_types: [Tax, Support, Credit, Refund, Upfront, RIFee, "Recurring reservation fee", SavingsPlanUpfrontFee]
+    spike_details: true         # one extra request per spike, to see what went up inside the service
 
 server:
   api_token: ""                 # machine token for scripts calling /api; blank = generated at startup (see logs)
@@ -675,7 +676,7 @@ Minimum IAM policy:
 
 Credentials come from the standard SDK chain (env vars, shared config, IAM role / instance profile — prefer roles in production).
 
-**What it costs.** AWS charges about $0.01 per Cost Explorer request. A check normally makes one request, so the default of every 6 hours is about $1.20 a month. Each `tag_keys` role adds a request per check while an anomaly exists. Each restart and each **Check again** in the UI is also a check.
+**What it costs.** AWS charges about $0.01 per Cost Explorer request. A check normally makes one request, so the default of every 6 hours is about $1.20 a month. Each spike adds one request, to see which kinds of usage went up inside the service (more if AWS splits a long answer over pages, and again if AWS later corrects that day by over 10%); `spike_details: false` turns that off. Each `tag_keys` role adds a request per check while an anomaly exists. Each restart and each **Check again** in the UI is also a check.
 
 **What is left out.** Tax, support, credits, refunds, and upfront and monthly reservation fees are excluded, so totals are lower than your invoice. Change the list with `cost.aws.exclude_charge_types`. The names are Cost Explorer `RECORD_TYPE` values; list the ones in your account with `aws ce get-dimension-values --dimension RECORD_TYPE --time-period Start=2026-01-01,End=2026-02-01`. If AWS refuses the filter, costblame logs a warning and counts every charge.
 
@@ -726,7 +727,9 @@ Leave `llm.provider` empty and costblame auto-detects from your environment:
 
 Pin a provider explicitly with `llm.provider` and override the model with `llm.model` (or `COSTBLAME_LLM_MODEL`). In the UI it is under **Alerts & AI → AI-written explanations**, with a sample to check that it works.
 
-The LLM only writes the explanation. Finding spikes, scoring deploys and deciding whether to alert never use it. For each explanation it receives the service, its costs and cost tags, the pull request's number, title, author and team, the repository, environment and deploy time, up to five changed file names, and the reasons for the score. It never receives code or credentials.
+The LLM only writes the explanation. Finding spikes, scoring deploys and deciding whether to alert never use it. For each explanation it receives the service, its costs and cost tags, and what went up inside it (usage types, regions and their costs). When a deploy is a suspect it also receives the pull request's number, title, author and team, the repository, environment and deploy time, up to five changed file names, and the reasons for the score. It never receives code or credentials.
+
+A spike that no deploy explains can be explained too, from what went up inside the service. The AI is told to call that a possibility, not a cause.
 
 Pull request titles are written by anyone who can open one, so they are passed as data and not as instructions, and a reply containing a link, a web address, a mention or markup is thrown away. That stops a hostile title from putting a link in your alerts; it can't guarantee that the wording is right. Explanations are marked as written by AI, and `narrative_by` in the API names the provider.
 
@@ -778,6 +781,8 @@ For every other tool — incident management, ticketing, a custom dashboard — 
   "url": "https://costblame.example.com/anomalies/…"
 }
 ```
+
+`breakdown` lists what went up inside the service, biggest first, when it is known: `usage`, `region`, `amount_usd` and `normal_usd`.
 
 Other events use `normal_usd`, `extra_usd`, `days`, `settled` and `reason` where they apply; `title` and `narrative` are always in plain words.
 

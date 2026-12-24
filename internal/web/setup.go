@@ -69,6 +69,7 @@ func firstNonEmptyStr(v ...string) string {
 func (h *Handler) registerSetup(mux *http.ServeMux) {
 	mux.HandleFunc("GET /setup", h.SetupIndex)
 	mux.HandleFunc("POST /blame/{id}/explain", h.ExplainBlame)
+	mux.HandleFunc("POST /anomalies/{id}/explain", h.ExplainSpike)
 	mux.HandleFunc("GET /setup/cost", h.SetupCost)
 	mux.HandleFunc("GET /setup/deploys", h.SetupDeploys)
 	mux.HandleFunc("GET /setup/deploys/{source}", h.SetupSource)

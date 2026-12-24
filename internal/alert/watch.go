@@ -48,6 +48,10 @@ type Watcher struct {
 	rules  func() Rules
 	health func() Health
 	now    func() time.Time
+
+	// Explain, if set, writes an explanation for a spike with no clear cause. It
+	// may return nothing.
+	Explain func(context.Context, models.CostSnapshot) models.Narrative
 }
 
 // NewWatcher returns a Watcher that raises alerts through out.
@@ -219,6 +223,10 @@ func (w *Watcher) checkSpike(ctx context.Context, sp spike, latest time.Time, ru
 		}
 		snap := last.CostSnapshot
 		a.ID, a.Kind, a.Spike, a.Suspects = "unexplained"+key, models.AlertUnexplained, &snap, last.Suspects
+		if w.Explain != nil {
+			n := w.Explain(ctx, snap)
+			a.Narrative, a.NarrativeBy = n.Text, n.By
+		}
 		return w.out.Queue(ctx, a)
 	}
 	a.ID, a.Kind = "over"+key, models.AlertOver

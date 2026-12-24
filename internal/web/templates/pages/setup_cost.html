@@ -110,7 +110,7 @@
         </div>
       </details>
       <button type="submit" class="btn btn-solid">Save &amp; test connection</button>
-      <p class="hint">AWS charges about $0.01 per Cost Explorer request, and a check usually makes one.{{if .Live.PollInterval}} costblame checks every {{until .Live.PollInterval}}, because AWS updates the bill up to three times a day.{{end}}</p>
+      <p class="hint">AWS charges about $0.01 per Cost Explorer request, and a check usually makes one. Each spike takes one more, to see what went up inside the service.{{if .Live.PollInterval}} costblame checks every {{until .Live.PollInterval}}, because AWS updates the bill up to three times a day.{{end}}</p>
     </div>
   </section>
 </form>

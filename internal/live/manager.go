@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/prem0x01/costblame/internal/alert"
 	"github.com/prem0x01/costblame/internal/collect"
 	"github.com/prem0x01/costblame/internal/collect/aws"
@@ -30,6 +32,9 @@ type Store interface {
 	UpsertDeployEvent(ctx context.Context, e models.DeployEvent) error
 	RecordDelivery(ctx context.Context, source string, at time.Time) error
 	LastDelivery(ctx context.Context, source string) (time.Time, bool, error)
+	SpikesWithoutDetails(ctx context.Context, since time.Time, limit int) ([]models.CostSnapshot, error)
+	SaveCostDetails(ctx context.Context, snap models.CostSnapshot, parts []models.CostPart, now time.Time) error
+	SetSpikeNarrative(ctx context.Context, id uuid.UUID, n models.Narrative) error
 	alert.Store
 }
 
@@ -58,6 +63,7 @@ type Manager struct {
 	cons    map[string]*consumer
 
 	collectMu sync.Mutex // one cost collection at a time (they cost money)
+	detailMu  sync.Mutex // one round of spike details at a time
 	aiMu      sync.Mutex // one explanation asked for by a person at a time
 
 	// Replaceable for tests and for custom cost providers; see the Set* methods.
@@ -128,7 +134,7 @@ func (m *Manager) Notifier() correlate.Notifier { return m.out }
 type narrator struct{ m *Manager }
 
 func (n narrator) Write(ctx context.Context, e models.BlameEdge) models.Narrative {
-	return n.m.gen.Load().Write(ctx, e)
+	return n.m.gen.Load().Write(ctx, n.m.withParts(ctx, e))
 }
 
 // Start applies the configuration for the first time and begins collecting. The
@@ -147,7 +153,9 @@ func (m *Manager) Start(ctx context.Context) error {
 	if err := m.reload(ctx, true); err != nil {
 		return err
 	}
-	go alert.NewWatcher(m.store, m.out, m.alertRules, m.billHealth).Run(ctx)
+	w := alert.NewWatcher(m.store, m.out, m.alertRules, m.billHealth)
+	w.Explain = m.explainForAlert
+	go w.Run(ctx)
 	return nil
 }
 
@@ -427,7 +435,7 @@ func (m *Manager) applyCost(eff *config.Config, first bool) error {
 	m.poll = p
 	go func() {
 		defer close(p.done)
-		m.pollCosts(ctx, src, eff.Cost.PollInterval, first)
+		m.pollCosts(ctx, src, eff.Cost, first)
 	}()
 	return nil
 }
@@ -464,7 +472,8 @@ const (
 	firstRetry = 5 * time.Minute
 )
 
-func (m *Manager) pollCosts(ctx context.Context, src collect.CostSource, interval time.Duration, collectNow bool) {
+func (m *Manager) pollCosts(ctx context.Context, src collect.CostSource, cfg config.CostConfig, collectNow bool) {
+	interval := cfg.PollInterval
 	if interval <= 0 {
 		interval = defaultPollEvery
 	}
@@ -480,7 +489,9 @@ func (m *Manager) pollCosts(ctx context.Context, src collect.CostSource, interva
 		}
 		// A person may have pressed "Check again" while this waited.
 		if wait = m.untilNextCheck(interval); wait <= 0 {
-			_ = m.collectCost(ctx, src)
+			if m.collectCost(ctx, src) == nil && cfg.AWS.SpikeDetails {
+				m.fillDetails(ctx, src)
+			}
 			wait = m.untilNextCheck(interval)
 		}
 	}
@@ -592,6 +603,9 @@ func (m *Manager) VerifyCost(ctx context.Context) (CostStatus, error) {
 		m.stMu.Lock()
 		m.cost.LastError = FriendlyCostError(vctx.Err())
 		m.stMu.Unlock()
+	}
+	if err == nil && m.cur != nil && m.cur.Cost.AWS.SpikeDetails {
+		go m.fillDetails(m.ctx, m.costSrc) // nobody should wait for this
 	}
 	return m.CostStatus(), err
 }

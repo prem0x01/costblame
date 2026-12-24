@@ -111,6 +111,10 @@ type CostSnapshot struct {
 	IsAnomaly     bool              `db:"is_anomaly"     json:"is_anomaly"`
 	AnomalyScore  float64           `db:"anomaly_score"  json:"anomaly_score"` // robust z-score vs 30d median
 	Granularity   Granularity       `db:"granularity"    json:"granularity"`
+
+	// Parts is what rose inside the service. It is kept apart from the rest and
+	// only filled in where it is used.
+	Parts []CostPart `db:"-" json:"breakdown,omitempty"`
 }
 
 // ServiceDay is one service's spend in one billing period, the unit the spend
