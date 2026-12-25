@@ -16,14 +16,13 @@ type WorkflowRun struct {
 	// suffixed "@refs/heads/main"). Unlike Name it is stable across renames.
 	Path string `json:"path"`
 	// Event is what triggered the run: push, schedule, pull_request, ...
-	Event        string    `json:"event"`
-	Status       string    `json:"status"`
-	Conclusion   string    `json:"conclusion"`
-	HeadBranch   string    `json:"head_branch"`
-	HeadSHA      string    `json:"head_sha"`
-	UpdatedAt    time.Time `json:"updated_at"`
-	HTMLURL      string    `json:"html_url"`
-	PullRequests []PRRef   `json:"pull_requests"`
+	Event      string    `json:"event"`
+	Status     string    `json:"status"`
+	Conclusion string    `json:"conclusion"`
+	HeadBranch string    `json:"head_branch"`
+	HeadSHA    string    `json:"head_sha"`
+	UpdatedAt  time.Time `json:"updated_at"`
+	HTMLURL    string    `json:"html_url"`
 }
 
 // DeploymentStatusPayload is the webhook payload for the `deployment_status`
@@ -41,10 +40,6 @@ type DeploymentStatusPayload struct {
 	Repository Repository `json:"repository"`
 }
 
-type PRRef struct {
-	Number int `json:"number"`
-}
-
 type Repository struct {
 	FullName      string `json:"full_name"`
 	DefaultBranch string `json:"default_branch"`
@@ -52,13 +47,14 @@ type Repository struct {
 
 // PullRequest is the GitHub REST API response for a single PR.
 type PullRequest struct {
-	Number int     `json:"number"`
-	Title  string  `json:"title"`
-	Body   string  `json:"body"`
-	User   User    `json:"user"`
-	Labels []Label `json:"labels"`
-	Head   Ref     `json:"head"`
-	Base   Ref     `json:"base"`
+	Number   int        `json:"number"`
+	Title    string     `json:"title"`
+	Body     string     `json:"body"`
+	User     User       `json:"user"`
+	Labels   []Label    `json:"labels"`
+	MergedAt *time.Time `json:"merged_at"`
+	Head     Ref        `json:"head"`
+	Base     Ref        `json:"base"`
 }
 
 type User struct {
@@ -75,7 +71,18 @@ type Ref struct {
 	Repo Repository `json:"repo"`
 }
 
-// File is one entry in the PR files list from GitHub's REST API.
+// Commit is the GitHub REST API response for a single commit.
+type Commit struct {
+	Author *User `json:"author"` // null when the email belongs to no GitHub account
+	Commit struct {
+		Author struct {
+			Name string `json:"name"`
+		} `json:"author"`
+	} `json:"commit"`
+	Files []File `json:"files"`
+}
+
+// File is one entry in a list of changed files from GitHub's REST API.
 type File struct {
 	Filename string `json:"filename"`
 	Status   string `json:"status"` // added, removed, modified, renamed

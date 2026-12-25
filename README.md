@@ -286,8 +286,8 @@ The service match is worth 30% of a score, and **a deploy with no service match 
 
 | Source | PR / author | Changed files → services | Without extra setup |
 |---|---|---|---|
-| GitHub | PR number, title, author, labels (needs `sources.github.token`) | PR file list (needs the token) | No token: only a `correlation.service_map` rule |
-| GitLab | MR title and author when the pipeline has one; otherwise the pipeline's user, then the commit author | The commit's diff via the API (needs `sources.gitlab.token`, `read_api`) | No token: only a `correlation.service_map` rule |
+| GitHub | PR number, title, author, labels; the commit's author when there was no PR (needs `sources.github.token`) | The PR's or commit's file list (needs the token) | No token: only a `correlation.service_map` rule |
+| GitLab | MR number, title and author (needs `sources.gitlab.token`); otherwise the pipeline's user, then the commit author | The commit's diff via the API (needs `sources.gitlab.token`, `read_api`) | No token: only a `correlation.service_map` rule |
 | ArgoCD | none — a sync event carries no author or PR | none — a sync event carries no files | Only a `correlation.service_map` rule |
 
 `costblame serve` logs a warning at startup for any enabled source that has neither a token nor a rule, since its deploys would be stored but could never alert.
@@ -693,7 +693,7 @@ Only daily data is supported. `granularity: HOURLY`, which earlier versions acce
 4. Secret: the value of `sources.github.webhook_secret` (or `GITHUB_WEBHOOK_SECRET`)
 5. Events: select **Workflow runs**, and optionally **Deployment statuses**
 
-Set `sources.github.token` (or `GITHUB_TOKEN`) to enable PR metadata and changed-file enrichment. Without a token, deploys are still recorded but carry no PR, author or changed files, so they can't match a service or an author — scores for them stay low.
+Set `sources.github.token` (or `GITHUB_TOKEN`) to enable PR metadata and changed-file enrichment. A fine-grained token needs read-only access to **Pull requests** and **Contents** (the second is for commits pushed without a PR). Without a token, deploys are still recorded but carry no PR, author or changed files, so they can't match a service or an author — scores for them stay low.
 
 **Tell costblame which workflow is your deploy.** By default every successful, push-triggered run on `main`/`master`/`release/*`/`deploy/*` counts as a deploy — one per commit, so CI, lint and deploy runs for the same merge don't multiply, but the recorded time is whichever finishes first. For precise deploy times set `sources.github.deploy_workflows` (or `COSTBLAME_SOURCES_GITHUB_DEPLOY_WORKFLOWS="Deploy,Release"`). Entries match a workflow's name or file path, case-insensitively, with `*` globs, so `deploy.yml` keeps working if the workflow is renamed.
 
@@ -703,16 +703,18 @@ Whatever the filter, these are never deploys: `schedule` and `pull_request*` tri
 
 1. Project → **Settings → Webhooks**
 2. URL: `https://your-host:7890/webhooks/gitlab`
-3. Secret token: the value of `sources.gitlab.webhook_secret` (or `GITLAB_WEBHOOK_SECRET`)
+3. Secret token (not Signing token): the value of `sources.gitlab.webhook_secret` (or `GITLAB_WEBHOOK_SECRET`)
 4. Trigger: **Pipeline events**
 
-Successful pipelines on `main`/`master`/`release/*`/`deploy/*` branches are treated as deploys.
+Successful pipelines on `main`/`master`/`release/*`/`deploy/*` branches are treated as deploys. Scheduled and merge request pipelines are not. The deploy time is when the pipeline finished.
 
-Set `sources.gitlab.token` (or `GITLAB_TOKEN`) to a token with `read_api` scope, and `sources.gitlab.base_url` for a self-managed instance. Each deploy's changed files are then fetched from the commit's diff (up to 1,000 files) and mapped to services. Without a token, add a [service-map rule](#service-map) or GitLab deploys cannot match a service.
+Set `sources.gitlab.token` (or `GITLAB_TOKEN`) to a token with `read_api` scope, and `sources.gitlab.base_url` for a self-managed instance. Each deploy's changed files are then fetched from the commit's diff (up to 1,000 files) and mapped to services. The merge request and its author are looked up too, because GitLab's event only names whoever pressed merge. Without a token, add a [service-map rule](#service-map) or GitLab deploys cannot match a service.
 
 ### Deploy events: ArgoCD
 
 Set `sources.argocd.enabled: true` and `sources.argocd.token` (or `ARGOCD_WEBHOOK_TOKEN`), then point an ArgoCD notification webhook at `https://your-host:7890/webhooks/argocd` with the header `Authorization: Bearer <token>`. Without a token the receiver is not mounted — an open endpoint would let anyone inject fake deploys and frame an author.
+
+The setup page in the UI shows the exact ConfigMap entries. If you write your own trigger, use `oncePer: app.status.operationState.finishedAt`: with `app.status.sync.revision` ArgoCD can fire when it first sees a new commit, before that commit is deployed.
 
 A sync event carries no changed files, author or PR, so ArgoCD deploys can only match a service through a [service-map rule](#service-map) on the application name or repository. Without one they are stored as candidates but can never reach the alert threshold.
 

@@ -150,7 +150,7 @@ type webhookSource interface {
 
 // Models used when none is configured.
 const (
-	DefaultOpenAIModel = "gpt-4o-mini"
+	DefaultOpenAIModel = "gpt-6-luna"
 	DefaultOllamaModel = "llama3.1"
 )
 
@@ -298,6 +298,8 @@ func FriendlyEmailError(err error) string {
 		return "The server didn't answer with encryption on that port. Port 465 is encrypted from the start; most others are not. Try port 587."
 	case errors.As(err, &reply):
 		switch {
+		case strings.Contains(reply.Msg, "5.7.139") || strings.Contains(reply.Msg, ".OUTLOOK.COM"):
+			return "Microsoft 365 rejected this sign-in. Check the username and password. If they are right, password sign-in for SMTP (Authenticated SMTP) is off for this mailbox or organization: ask an administrator to allow it, or use another mail service."
 		case reply.Code == 535 || reply.Code == 534:
 			return "The server rejected this username or password. Gmail and some other providers need an app password instead of your normal one."
 		case reply.Code == 530:

@@ -1,6 +1,7 @@
 package gitlab
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 type fakeGitLab struct {
 	t        *testing.T
 	pages    [][]map[string]any // one slice of diffs per page
+	mrs      string             // merge requests of the commit, as JSON
 	status   int                // non-zero forces an error status
 	calls    atomic.Int64
 	gotToken atomic.Value // last PRIVATE-TOKEN header
@@ -25,6 +27,10 @@ type fakeGitLab struct {
 }
 
 func (f *fakeGitLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasSuffix(r.URL.Path, "/merge_requests") && f.status == 0 {
+		_, _ = w.Write([]byte("[" + f.mrs + "]"))
+		return
+	}
 	f.calls.Add(1)
 	f.gotToken.Store(r.Header.Get("PRIVATE-TOKEN"))
 	f.gotPath.Store(r.URL.EscapedPath())
@@ -184,6 +190,9 @@ func TestEnrichmentFailureLeavesTheRawEventAlone(t *testing.T) {
 			if ev, more := next(h, 200*time.Millisecond); more {
 				t.Errorf("an enriched event was emitted despite the API error: %+v", ev)
 			}
+			if p := h.Problem(); (status < 500) != (p != "") {
+				t.Errorf("problem shown for %d: %q", status, p)
+			}
 		})
 	}
 }
@@ -227,19 +236,38 @@ func TestEnrichmentFallsBackToTheProjectPath(t *testing.T) {
 	}
 }
 
-func TestAuthorFallbacks(t *testing.T) {
-	for name, tc := range map[string]struct {
-		extra, want string
-	}{
-		"merge request author wins": {`,"merge_request":{"iid":5,"author":{"username":"mr-author"}},"user":{"username":"pusher"}`, "mr-author"},
-		"pipeline user next":        {`,"user":{"username":"pusher"}`, "pusher"},
-	} {
-		h := New("tok", Options{})
-		post(h, "tok", pipelineBody("abc123", tc.extra))
-		ev, ok := next(h, 2*time.Second)
-		if !ok || ev.PRAuthor != tc.want {
-			t.Errorf("%s: author = %q (ok=%v), want %q", name, ev.PRAuthor, ok, tc.want)
+// GitLab's event names whoever pressed merge, not who wrote the change, and says
+// nothing about the merge request on main. The store keeps the first author it is
+// given, so the first event must not carry the wrong one.
+func TestEnrichment_NamesTheMergeRequestAndItsAuthor(t *testing.T) {
+	api := &fakeGitLab{t: t, pages: [][]map[string]any{{diff("a.go")}},
+		mrs: `{"iid":3,"title":"Older","author":{"username":"zed"}},{"iid":7,"title":"Raise memory","author":{"username":"alice"},"merge_commit_sha":"abc123"}`}
+	_, opts := newAPI(t, api)
+	raw, got := twoEvents(t, New("tok", opts), pipelineBody("abc123", `,"user":{"username":"merger"}`))
+	if raw.PRAuthor != "" || got.PRNumber != 7 || got.PRTitle != "Raise memory" || got.PRAuthor != "alice" {
+		t.Errorf("raw author %q, then !%d %q by %q", raw.PRAuthor, got.PRNumber, got.PRTitle, got.PRAuthor)
+	}
+	api.mrs = "" // pushed without a merge request
+	if _, got = twoEvents(t, New("tok", opts), pipelineBody("abc123", `,"user":{"username":"pusher"}`)); got.PRNumber != 0 || got.PRAuthor != "pusher" {
+		t.Errorf("without a merge request: !%d by %q", got.PRNumber, got.PRAuthor)
+	}
+}
+
+func TestCheckToken(t *testing.T) {
+	for status, bad := range map[int]bool{401: true, 403: false, 500: false} {
+		srv := httptest.NewServer(&fakeGitLab{t: t, status: status})
+		if err := CheckToken(context.Background(), srv.URL, "x"); (err != nil) != bad {
+			t.Errorf("%d: %v", status, err)
 		}
+		srv.Close()
+	}
+}
+
+func TestAuthorFallbacks(t *testing.T) {
+	h0 := New("tok", Options{})
+	post(h0, "tok", pipelineBody("abc123", `,"user":{"username":"pusher"}`))
+	if ev, ok := next(h0, 2*time.Second); !ok || ev.PRAuthor != "pusher" {
+		t.Errorf("author = %q, want the pipeline's user", ev.PRAuthor)
 	}
 	// commit author as the last resort
 	h := New("tok", Options{})

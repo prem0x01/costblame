@@ -15,7 +15,7 @@ import (
 )
 
 // DefaultAnthropicModel is used when no model is configured.
-const DefaultAnthropicModel = "claude-sonnet-4-6"
+const DefaultAnthropicModel = "claude-sonnet-5-6"
 
 // maxTokens leaves room for models that think before they answer; the answer
 // itself is a few sentences.

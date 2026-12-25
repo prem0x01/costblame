@@ -83,6 +83,12 @@ func newSetupStack(t *testing.T, base *config.Config) *setupStack {
 	// A fresh install with no AWS access: the first collection fails.
 	e := errors.New("get credentials: failed to refresh cached credentials, no EC2 IMDS role found")
 	costErr.Store(&e)
+	mgr.SetTokenTester(func(_ context.Context, _, _, token string) error {
+		if token == "revoked" {
+			return errors.New("401")
+		}
+		return nil
+	})
 	mgr.SetSlackTester(func(context.Context, config.SlackConfig) error { return nil })
 	mailErr := &atomic.Pointer[error]{}
 	mgr.SetEmailTester(func(context.Context, config.EmailConfig) error {
@@ -407,6 +413,10 @@ func TestSetup_SecretsAreNeverShownAgain(t *testing.T) {
 		"access_key_id": {awsKey}, "secret_access_key": {awsSec}})
 	post("/admin/setup/deploys/github/connect", url.Values{})
 	post("/admin/setup/deploys/github/options", url.Values{"token": {ghTok}, "deploy_workflows": {"Deploy"}})
+	resp, page := s.do(admin, "POST", "/admin/setup/deploys/github/options", url.Values{"token": {"revoked"}}, nil)
+	if wantStatus(t, "a token GitHub rejects", resp, 400); !strings.Contains(page, "wasn&#39;t saved") {
+		t.Error("the page doesn't say the token was refused")
+	}
 	post("/admin/setup/slack", url.Values{"bot_token": {slackTok}, "channel": {"#costs"}, "signing_secret": {slackSign}})
 	post("/admin/setup/email", url.Values{"host": {"smtp.example.com"}, "port": {"587"}, "username": {"bot@example.com"}, "password": {mailPass}, "to": {"a@example.com"}})
 	body := post("/admin/setup/llm", url.Values{"provider": {"ollama"}, "api_key": {llmKey}, "base_url": {llm.URL + "/v1"}, "model": {"m"}})

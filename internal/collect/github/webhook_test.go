@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -384,12 +386,12 @@ func TestRepoRuleDoesNotApplyToOtherRepositories(t *testing.T) {
 // Enrichment adds file evidence on top of the repo rule instead of replacing it.
 func TestEnrichmentUnionsFilesWithTheRepoRule(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/repos/Acme/Payments/pulls/42", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/repos/Acme/Payments/commits/abc123/pulls", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer ghp_test" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"number": 42, "title": "feat: cache", "user": map[string]any{"login": "alice"}})
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"number": 42, "title": "feat: cache", "merged_at": "2026-07-08T09:00:00Z", "user": map[string]any{"login": "alice"}}})
 	})
 	mux.HandleFunc("/repos/Acme/Payments/pulls/42/files", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode([]map[string]any{{"filename": "terraform/s3/bucket.tf"}, {"filename": "docs/readme.md"}})
@@ -404,7 +406,7 @@ func TestEnrichmentUnionsFilesWithTheRepoRule(t *testing.T) {
 	base := eventFromRun("Acme/Payments", run(nil).WorkflowRun)
 	base.InferredServices = sm.ForKeys(base.Repository)
 
-	got, err := e.Enrich(context.Background(), base, 42)
+	got, err := e.Enrich(context.Background(), base)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,5 +419,103 @@ func TestEnrichmentUnionsFilesWithTheRepoRule(t *testing.T) {
 	}
 	if !have["DynamoDB"] || !have["AmazonS3"] || len(have) != 2 {
 		t.Errorf("services = %v, want the rule's DynamoDB plus S3 from the changed files", got.InferredServices)
+	}
+}
+
+// fakeAPI answers each path with a fixed body, and 404 for anything else.
+func fakeAPI(t *testing.T, answers map[string]string) *enricher {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if p := r.URL.Query().Get("page"); p != "" && p != "1" {
+			path += "#" + p
+		}
+		body, ok := answers[path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	e := newEnricher("t", nil)
+	e.baseURL = srv.URL
+	return e
+}
+
+// While a release PR from main is open, GitHub lists it on every run on main.
+func TestEnrich_BlamesTheMergedPRNotAnOpenOneFromTheSameBranch(t *testing.T) {
+	const repo = "/repos/Acme/Payments"
+	e := fakeAPI(t, map[string]string{
+		repo + "/commits/abc123/pulls": `[{"number":90,"title":"Release","merged_at":null,"user":{"login":"bot"},"head":{"sha":"abc123"}},
+			{"number":42,"title":"Raise memory","merged_at":"2026-07-08T09:00:00Z","user":{"login":"alice"},"head":{"sha":"fff"}}]`,
+		repo + "/pulls/42/files": `[{"filename":"terraform/lambda/main.tf"}]`,
+	})
+	got, err := e.Enrich(context.Background(), eventFromRun("Acme/Payments", run(nil).WorkflowRun))
+	if err != nil || got.PRNumber != 42 || got.PRAuthor != "alice" || len(got.ChangedFiles) != 1 {
+		t.Errorf("got %+v, %v; want PR 42 by alice", got, err)
+	}
+}
+
+func TestEnrich_ACommitWithoutAPRStillNamesItsAuthorAndFiles(t *testing.T) {
+	const repo = "/repos/Acme/Payments"
+	commit := func(author string) string {
+		return `{"author":` + author + `,"commit":{"author":{"name":"Bob B"}},"files":[{"filename":"terraform/lambda/main.tf"}]}`
+	}
+	for author, want := range map[string]string{`{"login":"bob"}`: "bob", `null`: "Bob B"} {
+		e := fakeAPI(t, map[string]string{repo + "/commits/abc123/pulls": `[]`, repo + "/commits/abc123": commit(author)})
+		got, err := e.Enrich(context.Background(), eventFromRun("Acme/Payments", run(nil).WorkflowRun))
+		if err != nil || got.PRNumber != 0 || got.PRAuthor != want || len(got.InferredServices) != 1 {
+			t.Errorf("author %s: got %+v, %v", author, got, err)
+		}
+	}
+}
+
+func TestEnrich_ReadsEveryPageOfFiles(t *testing.T) {
+	const repo = "/repos/Acme/Payments"
+	full := make([]File, filesPageSize)
+	for i := range full {
+		full[i].Filename = "docs/x.md"
+	}
+	first, _ := json.Marshal(full)
+	e := fakeAPI(t, map[string]string{
+		repo + "/commits/abc123/pulls": `[{"number":42,"merged_at":"2026-07-08T09:00:00Z"}]`,
+		repo + "/pulls/42/files":       string(first),
+		repo + "/pulls/42/files#2":     `[{"filename":"terraform/lambda/main.tf"}]`,
+	})
+	got, err := e.Enrich(context.Background(), eventFromRun("Acme/Payments", run(nil).WorkflowRun))
+	if err != nil || len(got.ChangedFiles) != filesPageSize+1 || len(got.InferredServices) != 1 {
+		t.Errorf("%d files, services %v, %v", len(got.ChangedFiles), got.InferredServices, err)
+	}
+}
+
+func TestProblem_SaysWhatTheTokenLacksUntilItWorks(t *testing.T) {
+	h := NewWebhookHandler(testSecret, "t", nil, nil)
+	h.enricher = fakeAPI(t, nil)
+	ev := eventFromRun("Acme/Payments", run(nil).WorkflowRun)
+	h.enrichAsync(ev)
+	if p := h.Problem(); !strings.Contains(p, "can't read Acme/Payments") {
+		t.Errorf("problem = %q", p)
+	}
+	h.enricher = fakeAPI(t, map[string]string{"/repos/Acme/Payments/commits/abc123/pulls": `[]`, "/repos/Acme/Payments/commits/abc123": `{}`})
+	h.enrichAsync(ev)
+	if p := h.Problem(); p != "" {
+		t.Errorf("problem = %q after it worked", p)
+	}
+}
+
+// "application/x-www-form-urlencoded" is what GitHub's form starts out with.
+func TestFormEncodedDeliveriesWork(t *testing.T) {
+	js, _ := json.Marshal(run(nil))
+	h := NewWebhookHandler(testSecret, "", nil, nil)
+	body := []byte(url.Values{"payload": {string(js)}}.Encode())
+	req := httptest.NewRequest(http.MethodPost, "/webhooks/github", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-GitHub-Event", "workflow_run")
+	req.Header.Set("X-Hub-Signature-256", sign([]byte(testSecret), body))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if got := drain(h); rec.Code != http.StatusAccepted || len(got) != 1 || string(got[0].RawPayload) != string(js) {
+		t.Errorf("status %d, events %+v", rec.Code, got)
 	}
 }

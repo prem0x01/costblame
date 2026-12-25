@@ -273,10 +273,11 @@ func TestPreviewNarrative_UsesTheActiveGenerator(t *testing.T) {
 
 func TestFriendlyCostError(t *testing.T) {
 	for in, want := range map[string]string{
-		"get credentials: failed to refresh cached credentials": "can't find AWS credentials",
-		"AccessDeniedException: User is not authorized":         "not allowed to read costs",
-		"InvalidClientTokenId: The security token":              "rejected this access key",
-		"OptInRequired: not subscribed":                         "isn't turned on",
+		"get credentials: failed to refresh cached credentials":            "can't find AWS credentials",
+		"AccessDeniedException: User is not authorized":                    "not allowed to read costs",
+		"InvalidClientTokenId: The security token":                         "rejected this access key",
+		"OptInRequired: not subscribed":                                    "isn't turned on",
+		"AccessDeniedException: User not enabled for cost explorer access": "isn't turned on",
 	} {
 		if got := live.FriendlyCostError(errors.New(in)); !bytes.Contains([]byte(got), []byte(want)) {
 			t.Errorf("FriendlyCostError(%q) = %q, want it to mention %q", in, got, want)

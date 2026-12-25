@@ -73,6 +73,7 @@ type Manager struct {
 	// Replaceable for tests and for custom cost providers; see the Set* methods.
 	newCostSource func(context.Context, config.CostConfig) (collect.CostSource, error)
 	slackTest     func(context.Context, config.SlackConfig) error
+	tokenTest     func(ctx context.Context, source, baseURL, token string) error
 	emailTest     func(context.Context, config.EmailConfig) error
 	slackReview   slacknotify.Reviewer
 	verifyEvery   time.Duration
@@ -106,7 +107,7 @@ func New(base *config.Config, store Store, set *settings.Service) (*Manager, err
 		base: base, store: store, set: set, sm: sm,
 		out:  alert.NewOutbox(store),
 		cons: map[string]*consumer{}, problems: map[string]string{}, unreadable: map[string][]string{},
-		newCostSource: buildCostSource, slackTest: testSlack, emailTest: testEmail, verifyEvery: defaultVerifyEvery,
+		newCostSource: buildCostSource, slackTest: testSlack, tokenTest: testToken, emailTest: testEmail, verifyEvery: defaultVerifyEvery,
 	}
 	empty := map[string]http.Handler{}
 	m.hooks.Store(&empty)
@@ -118,6 +119,12 @@ func New(base *config.Config, store Store, set *settings.Service) (*Manager, err
 // Start. Tests use it to avoid real AWS calls.
 func (m *Manager) SetCostSourceFactory(f func(context.Context, config.CostConfig) (collect.CostSource, error)) {
 	m.newCostSource = f
+}
+
+// SetTokenTester replaces the check of a deploy tool's access token. Call it
+// before Start.
+func (m *Manager) SetTokenTester(f func(ctx context.Context, source, baseURL, token string) error) {
+	m.tokenTest = f
 }
 
 // SetSlackTester replaces the Slack test call. Call it before Start.

@@ -6,12 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/prem0x01/costblame/internal/correlate"
@@ -31,6 +34,13 @@ type WebhookHandler struct {
 	events    chan models.DeployEvent
 	enricher  *enricher // nil without a token: PR enrichment is off
 	sm        *correlate.ServiceMap
+	problem   atomic.Value // string: why the latest lookup failed, "" if it worked
+}
+
+// Problem says, for a person, why the latest deploy could not be looked up.
+func (h *WebhookHandler) Problem() string {
+	s, _ := h.problem.Load().(string)
+	return s
 }
 
 // NewWebhookHandler creates a handler that validates HMAC signatures using secret.
@@ -80,6 +90,17 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// GitHub's default content type wraps the JSON in a form. The signature covers
+	// the body as sent, so this comes after the check.
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+		form, err := url.ParseQuery(string(body))
+		if err != nil || form.Get("payload") == "" {
+			http.Error(w, "malformed payload", http.StatusBadRequest)
+			return
+		}
+		body = []byte(form.Get("payload"))
+	}
+
 	status := http.StatusAccepted // also for event types we deliberately ignore
 	switch r.Header.Get("X-GitHub-Event") {
 	case "workflow_run":
@@ -119,7 +140,7 @@ func (h *WebhookHandler) handleWorkflowRun(body []byte) int {
 
 	event := eventFromRun(payload.Repository.FullName, run)
 	event.RawPayload = body
-	return h.dispatch(event, prHint(run))
+	return h.dispatch(event)
 }
 
 // handleDeploymentStatus handles GitHub's Deployments API: the canonical deploy
@@ -153,13 +174,13 @@ func (h *WebhookHandler) handleDeploymentStatus(body []byte) int {
 		Status:      models.DeployStatusSuccess,
 		RawPayload:  body,
 	}
-	return h.dispatch(event, 0)
+	return h.dispatch(event)
 }
 
 // dispatch queues the event without blocking the webhook response and, when a
 // token is configured, starts background PR enrichment. It returns 202, or 503
 // when the queue is full.
-func (h *WebhookHandler) dispatch(event models.DeployEvent, prHint int) int {
+func (h *WebhookHandler) dispatch(event models.DeployEvent) int {
 	// A repository rule gives a service match straight away, and without a token.
 	event.InferredServices = correlate.UnionServices(event.InferredServices, h.sm.ForKeys(event.Repository))
 
@@ -172,22 +193,22 @@ func (h *WebhookHandler) dispatch(event models.DeployEvent, prHint int) int {
 	}
 
 	if h.enricher != nil {
-		go h.enrichAsync(event, prHint)
+		go h.enrichAsync(event)
 	}
 	return http.StatusAccepted
 }
 
-func (h *WebhookHandler) enrichAsync(event models.DeployEvent, prHint int) {
+func (h *WebhookHandler) enrichAsync(event models.DeployEvent) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	enriched, err := h.enricher.Enrich(ctx, event, prHint)
+	enriched, err := h.enricher.Enrich(ctx, event)
+	h.problem.Store(friendly(event.Repository, err))
 	if err != nil {
-		slog.Warn("github: enrichment failed", "repo", event.Repository, "commit", event.CommitSHA, "err", err)
-		return
+		slog.Warn("github: could not look up everything about a deploy", "repo", event.Repository, "commit", event.CommitSHA, "err", err)
 	}
-	if enriched.PRNumber == 0 {
-		return // no PR found; nothing to add to the stored event
+	if enriched.PRNumber == 0 && enriched.PRAuthor == "" && len(enriched.ChangedFiles) == 0 {
+		return // nothing to add to the stored event
 	}
 
 	// The enriched copy has the same ID, so the store merges it into the
@@ -213,13 +234,6 @@ func eventFromRun(repo string, run WorkflowRun) models.DeployEvent {
 		Environment: inferEnvironment(run.HeadBranch),
 		Status:      models.DeployStatusSuccess,
 	}
-}
-
-func prHint(run WorkflowRun) int {
-	if len(run.PullRequests) > 0 {
-		return run.PullRequests[0].Number
-	}
-	return 0
 }
 
 // deployTriggers are the workflow triggers that can mean "new code reached
@@ -357,79 +371,143 @@ func newEnricher(token string, sm *correlate.ServiceMap) *enricher {
 	}
 }
 
-// Enrich fills in PR metadata and changed files for event's commit. prHint is a
-// PR number already known from the payload (0 = look it up by commit). When no
-// PR can be found the event is returned unchanged (PRNumber == 0).
-func (e *enricher) Enrich(ctx context.Context, event models.DeployEvent, prHint int) (*models.DeployEvent, error) {
+// Enrich fills in who made event's commit and which files it changed: from the
+// pull request that brought it in, or from the commit itself when there was none.
+// The event is usable even when an error is returned; it then lacks what could
+// not be read.
+//
+// A workflow run also lists pull requests, but those are only open ones that
+// share its branch, "not necessarily" the ones that triggered it (GitHub's API
+// description), so on main they would name the wrong change.
+func (e *enricher) Enrich(ctx context.Context, event models.DeployEvent) (*models.DeployEvent, error) {
 	repo, sha := event.Repository, event.CommitSHA
 
-	prNumber := prHint
-	if prNumber == 0 {
-		var err error
-		prNumber, err = e.findPRForCommit(ctx, repo, sha)
-		if err != nil || prNumber == 0 {
-			return &event, nil // no PR found — return unenriched event
+	pr, err := e.findPRForCommit(ctx, repo, sha)
+	if err != nil {
+		err = fmt.Errorf("finding the pull request: %w", err)
+	}
+	var files []string
+	var filesErr error
+	if pr != nil {
+		event.PRNumber, event.PRTitle, event.PRAuthor = pr.Number, pr.Title, pr.User.Login
+		event.PRLabels = extractLabels(pr.Labels)
+		if files, filesErr = e.fetchChangedFiles(ctx, repo, pr.Number); filesErr != nil {
+			filesErr = fmt.Errorf("reading the pull request's files: %w", filesErr)
+		}
+	} else {
+		var c *Commit
+		if c, filesErr = e.fetchCommit(ctx, repo, sha); filesErr != nil {
+			filesErr = fmt.Errorf("reading the commit: %w", filesErr)
+		} else {
+			if event.PRAuthor = c.Commit.Author.Name; c.Author != nil && c.Author.Login != "" {
+				event.PRAuthor = c.Author.Login
+			}
+			files = filenames(c.Files)
 		}
 	}
 
-	pr, err := e.fetchPR(ctx, repo, prNumber)
-	if err != nil {
-		return &event, fmt.Errorf("fetching PR: %w", err)
-	}
-
-	files, err := e.fetchChangedFiles(ctx, repo, prNumber)
-	if err != nil {
-		slog.Warn("github: failed to fetch changed files", "pr", prNumber, "err", err)
-	}
-
-	event.PRNumber = pr.Number
-	event.PRTitle = pr.Title
-	event.PRAuthor = pr.User.Login
-	event.PRLabels = extractLabels(pr.Labels)
 	event.ChangedFiles = files
 	// Union with what the event already carries (a repository rule): evidence
 	// from files adds to it.
 	event.InferredServices = correlate.UnionServices(event.InferredServices, e.sm.InferFromFiles(files))
-
-	return &event, nil
+	return &event, errors.Join(err, filesErr)
 }
 
-func (e *enricher) fetchPR(ctx context.Context, repo string, number int) (*PullRequest, error) {
-	url := fmt.Sprintf("%s/repos/%s/pulls/%d", e.baseURL, repo, number)
-	var pr PullRequest
-	if err := e.get(ctx, url, &pr); err != nil {
-		return nil, err
-	}
-	return &pr, nil
-}
+const (
+	filesPageSize = 100
+	maxFilePages  = 10 // a deploy of more files says little about any one service
+)
 
 func (e *enricher) fetchChangedFiles(ctx context.Context, repo string, prNumber int) ([]string, error) {
-	url := fmt.Sprintf("%s/repos/%s/pulls/%d/files?per_page=100", e.baseURL, repo, prNumber)
-	var files []File
-	if err := e.get(ctx, url, &files); err != nil {
-		return nil, err
-	}
-	names := make([]string, 0, len(files))
-	for _, f := range files {
-		names = append(names, f.Filename)
+	var names []string
+	for page := 1; page <= maxFilePages; page++ {
+		var files []File
+		if err := e.get(ctx, fmt.Sprintf("%s/repos/%s/pulls/%d/files?per_page=%d&page=%d", e.baseURL, repo, prNumber, filesPageSize, page), &files); err != nil {
+			return names, err
+		}
+		names = append(names, filenames(files)...)
+		if len(files) < filesPageSize {
+			break
+		}
 	}
 	return names, nil
 }
 
-func (e *enricher) findPRForCommit(ctx context.Context, repo, sha string) (int, error) {
-	url := fmt.Sprintf("%s/repos/%s/commits/%s/pulls", e.baseURL, repo, sha)
-	var prs []PullRequest
-	if err := e.get(ctx, url, &prs); err != nil {
-		return 0, err
+func (e *enricher) fetchCommit(ctx context.Context, repo, sha string) (*Commit, error) {
+	var c Commit
+	if err := e.get(ctx, fmt.Sprintf("%s/repos/%s/commits/%s", e.baseURL, repo, sha), &c); err != nil {
+		return nil, err
 	}
-	if len(prs) == 0 {
-		return 0, nil
-	}
-	return prs[0].Number, nil
+	return &c, nil
 }
 
-func (e *enricher) get(ctx context.Context, url string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func filenames(files []File) []string {
+	names := make([]string, 0, len(files))
+	for _, f := range files {
+		names = append(names, f.Filename)
+	}
+	return names
+}
+
+// findPRForCommit returns the merged pull request that brought in the commit, or
+// one whose latest commit it is (a branch deployed before merging), or nil.
+func (e *enricher) findPRForCommit(ctx context.Context, repo, sha string) (*PullRequest, error) {
+	var prs []PullRequest
+	if err := e.get(ctx, fmt.Sprintf("%s/repos/%s/commits/%s/pulls", e.baseURL, repo, sha), &prs); err != nil {
+		return nil, err
+	}
+	for i := range prs {
+		if prs[i].MergedAt != nil {
+			return &prs[i], nil
+		}
+	}
+	for i := range prs {
+		if prs[i].Head.SHA == sha {
+			return &prs[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// apiError is an error answer from GitHub.
+type apiError struct {
+	path string
+	code int
+}
+
+func (e *apiError) Error() string { return fmt.Sprintf("GitHub API %s: HTTP %d", e.path, e.code) }
+
+// friendly says what to do about a failed lookup.
+func friendly(repo string, err error) string {
+	var api *apiError
+	if !errors.As(err, &api) {
+		return "" // it worked, or the network had a hiccup
+	}
+	switch api.code {
+	case http.StatusUnauthorized:
+		return "GitHub rejected the access token. It may have expired; create a new one and paste it below."
+	case http.StatusForbidden, http.StatusNotFound: // GitHub answers 404 for a repository the token can't see
+		return "The access token can't read " + repo + ". Give it that repository, with read-only access to Pull requests and Contents. An organization may also have to approve the token."
+	}
+	return ""
+}
+
+// CheckToken reports a token GitHub does not accept. Being unable to ask is not
+// a verdict on the token.
+func CheckToken(ctx context.Context, token string) error {
+	return newEnricher(token, nil).check(ctx)
+}
+
+func (e *enricher) check(ctx context.Context) error {
+	var api *apiError
+	if err := e.get(ctx, e.baseURL+"/user", &struct{}{}); errors.As(err, &api) && api.code == http.StatusUnauthorized {
+		return err
+	}
+	return nil
+}
+
+func (e *enricher) get(ctx context.Context, endpoint string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return err
 	}
@@ -444,7 +522,7 @@ func (e *enricher) get(ctx context.Context, url string, out any) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("GitHub API %s: HTTP %d", url, resp.StatusCode)
+		return &apiError{path: req.URL.Path, code: resp.StatusCode}
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }

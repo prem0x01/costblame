@@ -167,3 +167,32 @@ func TestServiceMap_UnmappedApplicationGetsNoServices(t *testing.T) {
 		t.Errorf("an unmapped application must not be assigned services, got %v", ev.InferredServices)
 	}
 }
+
+// A new commit shows up in status.sync as soon as ArgoCD sees it, while the
+// operation is still the previous sync.
+func TestTheDeployIsWhatWasSyncedNotWhatIsNewInGit(t *testing.T) {
+	h := New("argo-secret", nil)
+	postBody(h, `{"metadata":{"name":"payments"},"spec":{"source":{"repoURL":"https://github.com/acme/infra"}},"status":{"sync":{"status":"OutOfSync","revision":"new"},
+		"operationState":{"phase":"Succeeded","finishedAt":"2026-07-08T10:00:00Z","syncResult":{"revision":"old"}}}}`)
+	if ev := firstEvent(t, h); ev.CommitSHA != "old" {
+		t.Errorf("commit = %q, want the synced one", ev.CommitSHA)
+	}
+}
+
+func TestSeveralSources(t *testing.T) {
+	sha := strings.Repeat("a1", 20)
+	body := func(chart string) string {
+		return `{"metadata":{"name":"payments"},"spec":{"sources":[{"repoURL":"https://charts.example/stable","targetRevision":"1.*"},{"repoURL":"https://github.com/acme/infra","targetRevision":"main"}]},
+		"status":{"operationState":{"phase":"Succeeded","finishedAt":"2026-07-08T10:00:00Z","syncResult":{"revision":"","revisions":["` + chart + `","` + sha + `"]}}}}`
+	}
+	h := New("argo-secret", mapFor(t, correlate.ServiceMapEntry{Match: "acme/infra", Services: []string{"RDS"}}))
+	postBody(h, body("1.2.3"))
+	a := firstEvent(t, h)
+	if a.CommitSHA != sha || a.Repository != "https://github.com/acme/infra" || a.Branch != "main" || len(a.InferredServices) != 1 {
+		t.Errorf("got %+v", a)
+	}
+	postBody(h, body("1.3.0")) // only the chart changed: a new deploy
+	if b := firstEvent(t, h); b.ID == a.ID {
+		t.Error("a new chart version was taken for the same deploy")
+	}
+}

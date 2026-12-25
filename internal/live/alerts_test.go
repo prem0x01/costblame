@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,5 +72,10 @@ func TestAlerts_ABadEmailConfigIsReported(t *testing.T) {
 func TestFriendlyEmailError(t *testing.T) {
 	if live.FriendlyEmailError(nil) != "" || live.FriendlyEmailError(errors.New("odd")) != "Sending failed: odd" {
 		t.Error("unexpected wording")
+	}
+	for _, msg := range []string{"5.7.139 Authentication unsuccessful, basic authentication is disabled.", "5.7.3 Authentication unsuccessful [AB1.PROD.OUTLOOK.COM]"} {
+		if got := live.FriendlyEmailError(&textproto.Error{Code: 535, Msg: msg}); !strings.Contains(got, "Microsoft 365") {
+			t.Errorf("%s: got %q", msg, got)
+		}
 	}
 }

@@ -61,7 +61,7 @@
         <p>Open your project and go to <strong>Settings &gt; Webhooks &gt; Add new webhook</strong>. Fill in:</p>
         <dl class="fields">
           <dt>URL</dt><dd>{{template "copyrow" (dict "ID" "url-gitlab" "Text" $c.WebhookURL "Label" "URL")}}</dd>
-          <dt>Secret token</dt><dd>{{template "webhook_secret" $c}}</dd>
+          <dt>Secret token</dt><dd>{{template "webhook_secret" $c}}<span class="hint">Use this box, not <strong>Signing token</strong>.</span></dd>
           <dt>Trigger</dt><dd>Tick <strong>Pipeline events</strong>.</dd>
         </dl>
         <p class="muted">Press <strong>Add webhook</strong>, then <strong>Test &gt; Pipeline events</strong>. This page updates by itself.</p>
@@ -84,7 +84,7 @@
       <div class="task-body">
         <h3>Tell ArgoCD what to send</h3>
         <p>Add these entries under <code>data:</code> in the <code>argocd-notifications-cm</code> ConfigMap.</p>
-        {{template "code" (dict "ID" "argo-cm" "Text" (printf "service.webhook.costblame: |\n  url: %s\n  headers:\n  - name: Authorization\n    value: Bearer $costblame-token\ntemplate.costblame-deploy: |\n  webhook:\n    costblame:\n      method: POST\n      body: |\n        {{toJson .app}}\ntrigger.on-costblame-deploy: |\n  - when: app.status.operationState != nil and app.status.operationState.phase in ['Succeeded']\n    oncePer: app.status.sync.revision\n    send: [costblame-deploy]" $c.WebhookURL))}}
+        {{template "code" (dict "ID" "argo-cm" "Text" (printf "service.webhook.costblame: |\n  url: %s\n  headers:\n  - name: Authorization\n    value: Bearer $costblame-token\n  - name: Content-Type\n    value: application/json\ntemplate.costblame-deploy: |\n  webhook:\n    costblame:\n      method: POST\n      body: |\n        {{toJson .app}}\ntrigger.on-costblame-deploy: |\n  - when: app.status.operationState != nil and app.status.operationState.phase in ['Succeeded']\n    oncePer: app.status.operationState.finishedAt\n    send: [costblame-deploy]" $c.WebhookURL))}}
       </div>
     </section>
     <section class="task{{if $c.Status.Connected}} done{{end}}">
@@ -131,9 +131,9 @@
     <h3>Let costblame see what each deploy changed {{if and (not $has) $c.NeedsDetail}}<span class="pill pill-need">Needed for alerts</span>{{end}}</h3>
     {{if eq $c.Name "github"}}
     <p>The webhook says that something shipped, not what was in it. With a read-only token costblame can look up the pull request, its author and the changed files.</p>
-    <p><a class="plain" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Create a fine-grained token</a>, select your repositories, and under <strong>Repository permissions</strong> set <strong>Pull requests</strong> to <strong>Read-only</strong>. Nothing else is needed.</p>
+    <p><a class="plain" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Create a fine-grained token</a>, select your repositories, and under <strong>Repository permissions</strong> set <strong>Pull requests</strong> and <strong>Contents</strong> to <strong>Read-only</strong>. Contents is for commits pushed without a pull request. Nothing else is needed. For an organization's repositories, choose it as the <strong>Resource owner</strong>; an owner may have to approve the token.</p>
     {{else}}
-    <p>The webhook says that something shipped, not what was in it. With a token costblame can look up the changed files. In GitLab open <strong>Settings &gt; Access tokens</strong> and create one with the <code>read_api</code> scope.</p>
+    <p>The webhook says that something shipped, not what was in it. With a token costblame can look up the merge request, its author and the changed files. In GitLab open <strong>Settings &gt; Access tokens</strong> and create one with the <code>read_api</code> scope. A project token also needs the <strong>Reporter</strong> role.</p>
     {{end}}
     {{range $c.Warnings}}{{if and $has $c.Status.Connected}}<div class="form-warn" role="note">{{.}}</div>{{end}}{{end}}
     {{if .CanEdit}}

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/prem0x01/costblame/internal/alert"
+	githubcollect "github.com/prem0x01/costblame/internal/collect/github"
+	gitlabcollect "github.com/prem0x01/costblame/internal/collect/gitlab"
 	"github.com/prem0x01/costblame/internal/config"
 	"github.com/prem0x01/costblame/internal/correlate"
 	"github.com/prem0x01/costblame/internal/narrative"
@@ -35,6 +37,7 @@ type SourceStatus struct {
 	HasDelivery  bool
 	LastDelivery time.Time
 	Warnings     []string
+	Problem      string // why the latest deploy could not be looked up; empty if it worked
 }
 
 // Connected is true once a verified delivery has arrived.
@@ -121,8 +124,13 @@ func (m *Manager) Status(ctx context.Context) Status {
 	enabled := (*m.hooks.Load())
 	for _, name := range SourceNames {
 		s := SourceStatus{Name: name}
-		if _, ok := enabled[name]; ok {
+		if h, ok := enabled[name]; ok {
 			s.Enabled = true
+			if rc, ok := h.(*recorder); ok {
+				if p, ok := rc.next.(interface{ Problem() string }); ok {
+					s.Problem = p.Problem()
+				}
+			}
 			if t, ok, err := m.store.LastDelivery(ctx, name); err == nil && ok {
 				s.HasDelivery, s.LastDelivery = true, t
 			}
@@ -160,10 +168,12 @@ func FriendlyCostError(err error) string {
 		return "AWS rejected this access key. Check that the key ID and secret are correct and the key is active."
 	case has("ExpiredToken"):
 		return "These AWS credentials have expired. Use a long-lived access key or a role."
+	case has("not enabled for cost explorer"): // AWS sends this as an AccessDeniedException too
+		return "Cost Explorer isn't turned on for this AWS account, or your organization's management account doesn't let this account use it. Open Cost Explorer once in the AWS console; the first data takes about 24 hours."
 	case has("AccessDenied", "not authorized"):
 		return "The credentials work but are not allowed to read costs. Allow the ce:GetCostAndUsage action for this user or role."
 	case has("OptInRequired", "DataUnavailable", "not enabled", "has not been enabled"):
-		return "Cost Explorer isn't turned on for this AWS account. Enable it in the Billing console; it can take up to 24 hours to start."
+		return "Cost Explorer isn't turned on for this AWS account. Open Cost Explorer once in the AWS console; the first data takes about 24 hours."
 	}
 	if len(msg) > 300 {
 		msg = msg[:300] + "…"
@@ -256,6 +266,31 @@ func FriendlyAIError(err error) string {
 		msg = string(r[:240]) + "..."
 	}
 	return "The AI request failed: " + msg
+}
+
+// CheckToken reports whether a deploy tool rejects this access token, in words
+// for the person who entered it. "" means it was accepted, or that the tool could
+// not be asked.
+func (m *Manager) CheckToken(ctx context.Context, source, baseURL, token string) string {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if m.tokenTest(ctx, source, baseURL, token) == nil {
+		return ""
+	}
+	if source == "gitlab" {
+		return "GitLab doesn't accept this token, so it wasn't saved. Copy it again, and check the GitLab address if you host it yourself."
+	}
+	return "GitHub doesn't accept this token, so it wasn't saved. Copy it again, or create a new one."
+}
+
+func testToken(ctx context.Context, source, baseURL, token string) error {
+	switch source {
+	case "github":
+		return githubcollect.CheckToken(ctx, token)
+	case "gitlab":
+		return gitlabcollect.CheckToken(ctx, baseURL, token)
+	}
+	return nil
 }
 
 // TestSlack sends a test message with the configured token and channel.

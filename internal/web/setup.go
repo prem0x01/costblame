@@ -27,6 +27,7 @@ type Setup interface {
 	VerifyCost(ctx context.Context) (live.CostStatus, error)
 	PreviewNarrative(ctx context.Context) (models.Narrative, error)
 	Explain(ctx context.Context, edge models.BlameEdge) (models.Narrative, error)
+	CheckToken(ctx context.Context, source, baseURL, token string) (problem string)
 	TestSlack(ctx context.Context) error
 	TestEmail(ctx context.Context) error
 	Locked(section string) bool
@@ -439,6 +440,8 @@ func (h *Handler) card(r *http.Request, d setupData, s sourceInfo) sourceCard {
 	}
 	if v.Unreadable[s.SecretField] {
 		c.Problem = "The stored secret can't be read (the encryption key changed). Create a new one."
+	} else {
+		c.Problem = st.Problem
 	}
 	return c
 }
@@ -559,6 +562,16 @@ func (h *Handler) SourceOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	if t := strings.TrimSpace(in["token"]); t != "" {
+		in["token"] = t
+		if problem := h.setup.CheckToken(ctx, s.Name, in["base_url"], t); problem != "" {
+			d := h.setupBase(r, "deploys")
+			d.Card = h.card(r, d, s)
+			d.Card.Problem = problem
+			h.render(w, http.StatusBadRequest, "setup_source.html", d)
+			return
+		}
+	}
 	if err := h.settings.Save(ctx, s.Section, in, auth.FromContext(ctx).Actor().Name); err != nil {
 		slog.Error("setup: saving options", "source", s.Name, "err", err)
 		http.Error(w, "could not save", http.StatusInternalServerError)

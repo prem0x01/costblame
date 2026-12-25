@@ -20,8 +20,8 @@
     <details class="more"><summary>What do I enter for my provider?</summary>
       <dl class="terms wide">
         <dt>Gmail</dt><dd><code>smtp.gmail.com</code>, port 587, your full address, and an <strong>app password</strong>. Your normal password won't work. App passwords need 2-Step Verification.</dd>
-        <dt>Microsoft 365</dt><dd><code>smtp.office365.com</code>, port 587, and your full address. An administrator may have to allow <strong>Authenticated SMTP</strong> for the mailbox.</dd>
-        <dt>Amazon SES</dt><dd><code>email-smtp.us-east-1.amazonaws.com</code> (use your region), port 587, and the <strong>SMTP credentials</strong> from the SES console. These are not your AWS access keys.</dd>
+        <dt>Microsoft 365</dt><dd><code>smtp.office365.com</code>, port 587, and your full address. An administrator may have to allow <strong>Authenticated SMTP</strong> for the mailbox. Microsoft is turning off password sign-in for SMTP by default from January 2027, so another mail service is the safer choice.</dd>
+        <dt>Amazon SES</dt><dd><code>email-smtp.us-east-1.amazonaws.com</code> (use your region), port 587, and the <strong>SMTP credentials</strong> from the SES console. These are not your AWS access keys. Verify the sender first; a new SES account can only write to verified addresses until AWS lifts its sandbox.</dd>
       </dl>
     </details>
     <form method="post" action="/admin/setup/email" class="stack narrow" hx-boost="false" data-busy="Sending test email… (up to 20 seconds)">
