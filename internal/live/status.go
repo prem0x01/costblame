@@ -172,7 +172,9 @@ func FriendlyCostError(err error) string {
 		return "Cost Explorer isn't turned on for this AWS account, or your organization's management account doesn't let this account use it. Open Cost Explorer once in the AWS console; the first data takes about 24 hours."
 	case has("AccessDenied", "not authorized"):
 		return "The credentials work but are not allowed to read costs. Allow the ce:GetCostAndUsage action for this user or role."
-	case has("OptInRequired", "DataUnavailable", "not enabled", "has not been enabled"):
+	case has("DataUnavailable"):
+		return "AWS is still preparing this account's cost data. That takes about 24 hours after Cost Explorer is first opened. costblame keeps trying by itself."
+	case has("OptInRequired", "not enabled", "has not been enabled"):
 		return "Cost Explorer isn't turned on for this AWS account. Open Cost Explorer once in the AWS console; the first data takes about 24 hours."
 	}
 	if len(msg) > 300 {

@@ -147,6 +147,16 @@ func (s *CESource) CollectWithHistory(ctx context.Context, from, to, judgeFrom t
 	}
 	baselineFrom := judgeFrom.AddDate(0, 0, -s.lookbackDays)
 	rows, err := s.fetchCosts(ctx, baselineFrom, to)
+	if month := from.AddDate(0, 0, 1-from.Day()); hasCode(err, "DataUnavailableException") && baselineFrom.Before(month) {
+		// Right after Cost Explorer is turned on, AWS prepares the current month
+		// first and older ones over the next days.
+		slog.Info("aws: older spend isn't ready yet, reading this month only", "from", month.Format("2006-01-02"))
+		baselineFrom = month
+		if judgeFrom.Before(month) {
+			judgeFrom = month
+		}
+		rows, err = s.fetchCosts(ctx, baselineFrom, to)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("fetching costs: %w", err)
 	}
@@ -308,9 +318,11 @@ func (s *CESource) fetchCosts(ctx context.Context, from, to time.Time) ([]ceRow,
 	return rows, nil
 }
 
-func isValidationError(err error) bool {
+func isValidationError(err error) bool { return hasCode(err, "ValidationException") }
+
+func hasCode(err error, code string) bool {
 	var api smithy.APIError
-	return errors.As(err, &api) && api.ErrorCode() == "ValidationException"
+	return errors.As(err, &api) && api.ErrorCode() == code
 }
 
 // parseBucketStart reads the start of a Cost Explorer time bucket: a plain date

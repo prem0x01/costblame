@@ -51,17 +51,17 @@ func (m *Manager) savePast(ctx context.Context, source string, history, current 
 	if err := m.closePast(ctx, history, current, known, day); err != nil {
 		return err
 	}
-	if !complete(history) {
+	if !complete(history, from) {
 		return nil
 	}
 	return m.store.SetCheckedThrough(ctx, source, day)
 }
 
 // complete reports whether the bill reaches back to the start of the window that
-// was asked for. Right after Cost Explorer is turned on it is empty, and then AWS
+// was asked for, and covers the days to judge, which begin at from. Right after Cost Explorer is turned on it is empty, and then AWS
 // takes days to fill in earlier months. Until it has, the same days are judged
 // again on every check; so are those of an AWS account that is itself that new.
-func complete(history []models.CostSnapshot) bool {
+func complete(history []models.CostSnapshot, from time.Time) bool {
 	var start, first time.Time
 	for _, s := range history {
 		if start.IsZero() || s.PeriodStart.Before(start) {
@@ -71,7 +71,7 @@ func complete(history []models.CostSnapshot) bool {
 			first = s.PeriodStart
 		}
 	}
-	return !first.IsZero() && first.Equal(start)
+	return !first.IsZero() && first.Equal(start) && !start.After(from)
 }
 
 // closePast closes the spikes in history that came and went before costblame saw

@@ -28,6 +28,7 @@ type fakeCE struct {
 	spend    func(service string, day time.Time) (float64, bool)
 	calls    atomic.Int64
 	filters  []*cetypes.Expression // the filter of each request, in order
+	notReady time.Time             // answer DataUnavailableException to a window starting before this
 	refuse   bool                  // answer ValidationException to any filter
 
 	// Tag-grouped queries (two GroupBy entries: SERVICE + TAG). tagSpend returns,
@@ -43,6 +44,9 @@ func (f *fakeCE) GetCostAndUsage(_ context.Context, in *costexplorer.GetCostAndU
 	_ ...func(*costexplorer.Options)) (*costexplorer.GetCostAndUsageOutput, error) {
 	f.calls.Add(1)
 	f.filters = append(f.filters, in.Filter)
+	if aws.ToString(in.TimePeriod.Start) < f.notReady.Format("2006-01-02") {
+		return nil, &smithy.GenericAPIError{Code: "DataUnavailableException"}
+	}
 	if f.refuse && in.Filter != nil {
 		return nil, &smithy.GenericAPIError{Code: "ValidationException", Message: "bad filter"}
 	}
@@ -255,6 +259,21 @@ func TestCollectWithHistory_ReturnsTheBaselineWithoutExtraRequests(t *testing.T)
 
 // A new connection has a month of spikes nobody looked for. They are judged from
 // the same single request, each against the days before it only.
+// AWS prepares the current month first when Cost Explorer is new.
+func TestCollectWithHistory_ReadsThisMonthWhileOlderOnesAreNotReady(t *testing.T) {
+	day := time.Date(2026, 7, 8, 0, 0, 0, 0, time.UTC)
+	month := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	fake := &fakeCE{services: []string{"AWSLambda"}, notReady: month, spend: func(string, time.Time) (float64, bool) { return 80, true }}
+	current, history, err := historySource(fake).CollectWithHistory(context.Background(), day, day.AddDate(0, 0, 1), day.AddDate(0, 0, -29))
+	if err != nil || len(current) != 1 || len(history) != 7 || !history[0].PeriodStart.Equal(month) {
+		t.Errorf("%d current, %d history, %v; want the 7 days since %v", len(current), len(history), err, month)
+	}
+	fake.notReady = day.AddDate(0, 0, 5) // nothing is ready
+	if _, _, err := historySource(fake).CollectWithHistory(context.Background(), day, day.AddDate(0, 0, 1), day); err == nil {
+		t.Error("no error although AWS had no data at all")
+	}
+}
+
 func TestCollectWithHistory_JudgesEarlierDays(t *testing.T) {
 	day := time.Date(2026, 7, 8, 0, 0, 0, 0, time.UTC)
 	ago := func(n int) time.Time { return day.AddDate(0, 0, -n) }
