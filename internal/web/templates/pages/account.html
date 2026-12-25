@@ -1,0 +1,52 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Your account</h1>
+  <p class="page-subtitle">Signed in as <strong>{{.User.Username}}</strong> ({{.User.Role}}).</p>
+</div>
+{{if .Notice}}<div class="form-ok" role="status">{{.Notice}}</div>{{end}}
+{{if .Error}}<div class="form-error" role="alert">{{.Error}}</div>{{end}}
+
+<section class="card">
+  <h2>Change password</h2>
+  <form method="post" action="/account/password" class="stack narrow" hx-boost="false">
+    <label>Current password
+      <input type="password" name="current_password" autocomplete="current-password" required>
+    </label>
+    <label>New password
+      <input type="password" name="new_password" autocomplete="new-password" minlength="12" maxlength="128" required>
+    </label>
+    <label>Confirm new password
+      <input type="password" name="confirm" autocomplete="new-password" minlength="12" maxlength="128" required>
+    </label>
+    <button type="submit" class="btn-primary">Change password</button>
+    <span class="hint">Your other sessions are signed out when the password changes.</span>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Sessions</h2>
+  <div class="table-wrap">
+  <table class="rows-stack">
+    <thead><tr><th>Signed in</th><th>Last active</th><th>From</th><th></th></tr></thead>
+    <tbody>
+    {{range .Sessions}}
+      <tr>
+        <td class="nowrap"><span class="stack-label">Signed in</span>{{when .CreatedAt}}</td>
+        <td class="nowrap"><span class="stack-label">Last active</span>{{when .LastSeenAt}}</td>
+        <td class="full">{{.IP}} <span class="muted">{{.UserAgent}}</span></td>
+        <td class="nowrap full">
+          {{if .Current}}<span class="role-badge">this session</span>
+          {{else}}<form method="post" action="/account/sessions/{{.ID}}/revoke" hx-boost="false"><button class="btn-link" type="submit">Sign out</button></form>{{end}}
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{if gt (len .Sessions) 1}}
+  <form method="post" action="/account/sessions/revoke-others" hx-boost="false" style="margin-top:16px">
+    <button type="submit" class="btn">Sign out all other sessions</button>
+  </form>
+  {{end}}
+</section>
+{{end}}

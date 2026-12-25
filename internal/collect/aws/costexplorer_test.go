@@ -3,7 +3,9 @@ package aws
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/costexplorer"
 	cetypes "github.com/aws/aws-sdk-go-v2/service/costexplorer/types"
+	"github.com/aws/smithy-go"
 )
 
 // The real client must keep satisfying the interface the adapter depends on.
@@ -24,6 +27,9 @@ type fakeCE struct {
 	services []string
 	spend    func(service string, day time.Time) (float64, bool)
 	calls    atomic.Int64
+	filters  []*cetypes.Expression // the filter of each request, in order
+	notReady time.Time             // answer DataUnavailableException to a window starting before this
+	refuse   bool                  // answer ValidationException to any filter
 
 	// Tag-grouped queries (two GroupBy entries: SERVICE + TAG). tagSpend returns,
 	// for a tag key, service and day, the spend per tag value ("" = untagged).
@@ -37,6 +43,13 @@ type fakeCE struct {
 func (f *fakeCE) GetCostAndUsage(_ context.Context, in *costexplorer.GetCostAndUsageInput,
 	_ ...func(*costexplorer.Options)) (*costexplorer.GetCostAndUsageOutput, error) {
 	f.calls.Add(1)
+	f.filters = append(f.filters, in.Filter)
+	if aws.ToString(in.TimePeriod.Start) < f.notReady.Format("2006-01-02") {
+		return nil, &smithy.GenericAPIError{Code: "DataUnavailableException"}
+	}
+	if f.refuse && in.Filter != nil {
+		return nil, &smithy.GenericAPIError{Code: "ValidationException", Message: "bad filter"}
+	}
 	if len(in.GroupBy) == 2 {
 		return f.tagQuery(in)
 	}
@@ -138,7 +151,7 @@ func TestBuildSeries_ZeroFillsMissingDaysAndSumsDuplicates(t *testing.T) {
 		{service: "AmazonS3", day: from, amount: 2},
 	}
 
-	got := buildSeries(rows, from, to, true)
+	got := buildSeries(rows, from, to)
 	if len(got["AmazonEC2"]) != 10 || len(got["AmazonS3"]) != 10 {
 		t.Fatalf("series lengths = %d, %d; want 10 each (one per day, gaps filled)", len(got["AmazonEC2"]), len(got["AmazonS3"]))
 	}
@@ -150,14 +163,6 @@ func TestBuildSeries_ZeroFillsMissingDaysAndSumsDuplicates(t *testing.T) {
 	}
 	if got["AmazonEC2"][9].Day != from.AddDate(0, 0, 9) {
 		t.Errorf("last observation day = %v", got["AmazonEC2"][9].Day)
-	}
-}
-
-func TestBuildSeries_NonDailyKeepsRowsAsReturned(t *testing.T) {
-	from := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
-	rows := []ceRow{{service: "AmazonEC2", day: from, amount: 1}, {service: "AmazonEC2", day: from.Add(time.Hour), amount: 2}}
-	if got := buildSeries(rows, from, from.AddDate(0, 0, 1), false); len(got["AmazonEC2"]) != 2 {
-		t.Errorf("hourly rows were altered: %v", got)
 	}
 }
 
@@ -192,7 +197,7 @@ func TestCollect_DetectsSpikeOnFlatBaselineAndSkipsNewServices(t *testing.T) {
 			return 0, false
 		},
 	}
-	src := &CESource{client: fake, region: "us-east-1", granularity: cetypes.GranularityDaily, lookbackDays: 30, detector: testDetector()}
+	src := &CESource{client: fake, region: "us-east-1", lookbackDays: 30, detector: testDetector()}
 
 	snaps, err := src.Collect(context.Background(), from, to)
 	if err != nil {
@@ -222,5 +227,185 @@ func TestCollect_DetectsSpikeOnFlatBaselineAndSkipsNewServices(t *testing.T) {
 	}
 	if len(snaps) != 4 {
 		t.Errorf("snapshots = %d, want 4 (one per service)", len(snaps))
+	}
+}
+
+// The baseline is fetched anyway, so it is handed back for the spend chart: a new
+// install shows a month of real spend after its first check, at no extra AWS cost.
+func TestCollectWithHistory_ReturnsTheBaselineWithoutExtraRequests(t *testing.T) {
+	spend := func(string, time.Time) (float64, bool) { return 100, true }
+	plain, withHistory := &fakeCE{services: []string{"AWS Lambda"}, spend: spend}, &fakeCE{services: []string{"AWS Lambda"}, spend: spend}
+	day := time.Date(2026, 7, 8, 0, 0, 0, 0, time.UTC)
+
+	if _, err := historySource(plain).Collect(context.Background(), day, day.AddDate(0, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	_, history, err := historySource(withHistory).CollectWithHistory(context.Background(), day, day.AddDate(0, 0, 1), day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.calls.Load() != withHistory.calls.Load() {
+		t.Errorf("history cost extra requests: %d, want %d", withHistory.calls.Load(), plain.calls.Load())
+	}
+	if len(history) < 7 {
+		t.Fatalf("history has %d days", len(history))
+	}
+	for _, h := range history {
+		if h.IsAnomaly || !h.PeriodStart.Before(day) || h.AmountUSD != 100 {
+			t.Errorf("unexpected history row: %+v", h)
+		}
+	}
+}
+
+// A new connection has a month of spikes nobody looked for. They are judged from
+// the same single request, each against the days before it only.
+// AWS prepares the current month first when Cost Explorer is new.
+func TestCollectWithHistory_ReadsThisMonthWhileOlderOnesAreNotReady(t *testing.T) {
+	day := time.Date(2026, 7, 8, 0, 0, 0, 0, time.UTC)
+	month := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	fake := &fakeCE{services: []string{"AWSLambda"}, notReady: month, spend: func(string, time.Time) (float64, bool) { return 80, true }}
+	current, history, err := historySource(fake).CollectWithHistory(context.Background(), day, day.AddDate(0, 0, 1), day.AddDate(0, 0, -29))
+	if err != nil || len(current) != 1 || len(history) != 7 || !history[0].PeriodStart.Equal(month) {
+		t.Errorf("%d current, %d history, %v; want the 7 days since %v", len(current), len(history), err, month)
+	}
+	fake.notReady = day.AddDate(0, 0, 5) // nothing is ready
+	if _, _, err := historySource(fake).CollectWithHistory(context.Background(), day, day.AddDate(0, 0, 1), day); err == nil {
+		t.Error("no error although AWS had no data at all")
+	}
+}
+
+func TestCollectWithHistory_JudgesEarlierDays(t *testing.T) {
+	day := time.Date(2026, 7, 8, 0, 0, 0, 0, time.UTC)
+	ago := func(n int) time.Time { return day.AddDate(0, 0, -n) }
+	fake := &fakeCE{services: []string{"AmazonEC2", "AWSLambda"}, spend: func(svc string, d time.Time) (float64, bool) {
+		switch {
+		case svc == "AWSLambda": // began three weeks ago: too new to judge for its first week
+			return 80, !d.Before(ago(20))
+		case d.Equal(ago(25)), d.Equal(ago(45)): // the second is before the days to judge
+			return 500, true
+		case !d.Before(ago(10)): // went up and stayed up
+			return 900, true
+		}
+		return 100, true
+	}}
+	current, history, err := historySource(fake).CollectWithHistory(context.Background(), day, day.AddDate(0, 0, 1), ago(29))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fake.calls.Load() != 1 {
+		t.Errorf("requests = %d, want 1", fake.calls.Load())
+	}
+	var spikes []string
+	first := day
+	for _, h := range history {
+		if h.PeriodStart.Before(first) {
+			first = h.PeriodStart
+		}
+		if h.IsAnomaly {
+			spikes = append(spikes, h.Service+h.PeriodStart.Format(" 01-02"))
+		}
+	}
+	sort.Strings(spikes)
+	if want := []string{"AmazonEC2" + ago(25).Format(" 01-02"), "AmazonEC2" + ago(10).Format(" 01-02")}; !slices.Equal(spikes, want) {
+		t.Errorf("spikes = %v, want %v", spikes, want)
+	}
+	if !first.Equal(ago(59)) {
+		t.Errorf("history starts on %v: the first judged day needs a full baseline", first)
+	}
+	for _, c := range current {
+		if c.IsAnomaly {
+			t.Errorf("%s flagged for staying where it was", c.Service)
+		}
+	}
+}
+
+func historySource(f *fakeCE) *CESource {
+	return &CESource{client: f, region: "us-east-1", lookbackDays: 30, detector: testDetector()}
+}
+
+// Each request is billed, so one check is one request.
+func TestCollect_MakesOneRequest(t *testing.T) {
+	day := time.Date(2026, 7, 8, 0, 0, 0, 0, time.UTC)
+	fake := &fakeCE{services: []string{"AWS Lambda"}, spend: func(_ string, d time.Time) (float64, bool) {
+		switch {
+		case d.Equal(day):
+			return 130, true
+		case d.Equal(day.AddDate(0, 0, -1)):
+			return 104, true
+		}
+		return 100, true
+	}}
+	snaps, err := historySource(fake).Collect(context.Background(), day, day.AddDate(0, 0, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fake.calls.Load() != 1 {
+		t.Errorf("requests = %d, want 1", fake.calls.Load())
+	}
+	if len(snaps) != 1 || snaps[0].AmountUSD != 130 || snaps[0].PrevAmountUSD != 104 || snaps[0].DeltaUSD != 26 || snaps[0].DeltaPct != 25 {
+		t.Errorf("snapshot = %+v, want the day against the day before it", snaps)
+	}
+}
+
+func TestCollect_LeavesOutChargeTypes(t *testing.T) {
+	day := time.Date(2026, 7, 8, 0, 0, 0, 0, time.UTC)
+	spend := func(string, time.Time) (float64, bool) { return 100, true }
+	fake := &fakeCE{services: []string{"AWS Lambda"}, spend: spend}
+	src := historySource(fake)
+	var o options
+	WithoutChargeTypes([]string{"Tax", " Support ", ""})(&o)
+	src.exclude = o.exclude
+	if _, err := src.Collect(context.Background(), day, day.AddDate(0, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	f := fake.filters[0]
+	if f == nil || f.Not == nil || f.Not.Dimensions == nil || f.Not.Dimensions.Key != cetypes.DimensionRecordType ||
+		strings.Join(f.Not.Dimensions.Values, ",") != "Tax,Support" {
+		t.Errorf("filter = %+v, want everything but Tax and Support", f)
+	}
+
+	// A name AWS does not accept must not stop collection.
+	refusing := &fakeCE{services: []string{"AWS Lambda"}, spend: spend, refuse: true}
+	src.client = refusing
+	if snaps, err := src.Collect(context.Background(), day, day.AddDate(0, 0, 1)); err != nil || len(snaps) != 1 || refusing.calls.Load() != 2 {
+		t.Errorf("a refused filter: %d snapshots, %d requests, err %v; want 1, 2, nil", len(snaps), refusing.calls.Load(), err)
+	}
+
+	plain := &fakeCE{services: []string{"AWS Lambda"}, spend: spend}
+	if _, err := historySource(plain).Collect(context.Background(), day, day.AddDate(0, 0, 1)); err != nil || plain.filters[0] != nil {
+		t.Errorf("an empty list must send no filter, got %+v (err %v)", plain.filters[0], err)
+	}
+}
+
+func TestCollect_NegativeDaysCountAsZero(t *testing.T) {
+	day := time.Date(2026, 7, 8, 0, 0, 0, 0, time.UTC)
+	fake := &fakeCE{services: []string{"AWS Lambda"}, spend: func(_ string, d time.Time) (float64, bool) {
+		if d.Equal(day.AddDate(0, 0, -1)) || d.Equal(day) {
+			return -40, true
+		}
+		return 10, true
+	}}
+	snaps, history, err := historySource(fake).CollectWithHistory(context.Background(), day, day.AddDate(0, 0, 1), day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snaps[0].AmountUSD != 0 || snaps[0].PrevAmountUSD != 0 || snaps[0].IsAnomaly {
+		t.Errorf("snapshot = %+v, want zeros", snaps[0])
+	}
+	for _, h := range history {
+		if h.AmountUSD < 0 {
+			t.Errorf("negative spend in the history: %+v", h)
+		}
+	}
+}
+
+func TestGranularity(t *testing.T) {
+	for _, ok := range []string{"", "DAILY", "daily"} {
+		if err := validateGranularity(ok); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+	if err := validateGranularity("HOURLY"); err == nil || !strings.Contains(err.Error(), "DAILY") {
+		t.Errorf("HOURLY should be refused with advice, got %v", err)
 	}
 }

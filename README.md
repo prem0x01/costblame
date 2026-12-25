@@ -43,6 +43,7 @@ One self-hosted Go binary. It watches your cloud spend, listens to your CI/CD pi
 - [Anatomy of a Blame](#anatomy-of-a-blame)
 - [Use Cases](#use-cases)
 - [Quickstart](#quickstart)
+- [Web UI](#web-ui)
 - [CLI Reference](#cli-reference)
 - [Configuration](#configuration)
 - [REST API](#rest-api)
@@ -62,7 +63,7 @@ Cloud bills spike. Everyone has seen it: serverless invocations explode overnigh
 | **Detection** | Someone notices the bill — days later | Anomaly flagged on the next poll, minutes after billing data lands |
 | **Investigation** | 30–90 min of cross-referencing deploy logs, Git history, billing dashboards | Automatic — scored candidates ranked by evidence |
 | **The answer** | "Probably something we shipped last week?" | *"PR #847 by @alice, 6h before the spike, confidence 0.86"* |
-| **The follow-up** | A meeting | A Slack message with a suggested fix, and a one-click confirm/dismiss |
+| **The follow-up** | A meeting | An email or Slack message with a suggested fix, and a one-click confirm/dismiss |
 | **Next time** | Start from scratch | Confirmed blames sharpen future scoring |
 
 That investigation tax is paid on *every single spike*. `costblame` pays it once — in code.
@@ -90,8 +91,8 @@ Six steps, fully automatic:
 |------|-----------|-------------------|---------|
 | 💸 Billing source | `collect.CostSource` | AWS Cost Explorer | Any cloud or FinOps platform with a cost API |
 | 🚀 Deploy events | `collect.DeploySource` | GitHub Actions · GitLab CI · ArgoCD | Any CI/CD that can send a webhook |
-| 🧠 Narratives | `correlate.NarrativeGenerator` | Anthropic · OpenAI · Ollama (local) · any OpenAI-compatible endpoint · template fallback | Any LLM provider — or none |
-| 📣 Alerts | `notify.Notifier` | Slack · generic outbound webhook | Anything that accepts an HTTP POST |
+| 🧠 Narratives | `narrative.Provider` | Anthropic · OpenAI · Ollama (local) · any OpenAI-compatible endpoint · template fallback | Any LLM provider — or none |
+| 📣 Alerts | `notify.Notifier` | Email (SMTP) · Slack · generic outbound webhook | Anything that accepts an HTTP POST |
 
 The correlation engine — the part that actually answers *"who did this?"* — depends only on these interfaces. It doesn't know or care which cloud, which CI, or which model you use.
 
@@ -123,7 +124,7 @@ The whole system is one process. Data flows top to bottom: the outside world fee
        any provider with a          GitHub · GitLab · ArgoCD   chat · webhooks
      cost API (AWS built-in)         anything that can POST    API · terminal
                 │                               │        (6) alerts & ▲
-                │ (1) pull · every 15m          │ (2) push    answers │
+                │ (1) pull · every 6h           │ (2) push    answers │
                 ▼                               ▼                     │
 ╔══════════════════════════════════════════════════════════════════════════════╗
 ║ COSTBLAME · one process · one binary · your infrastructure          ▲        ║
@@ -179,7 +180,7 @@ The whole system is one process. Data flows top to bottom: the outside world fee
 
 ### ❶ The cost collector — *pull*
 
-A `collect.CostSource` adapter polls your billing API on `cost.poll_interval` (default 15m). For every service it sees, it maintains a rolling 30-day baseline of daily spend (days with no billing count as zero). The baseline uses the **median and the median absolute deviation (MAD)** rather than the mean and standard deviation: a past spike does not inflate it and hide the next one, and a perfectly flat history still has a usable spread (a floor derived from `anomaly_min_delta_pct` and `zscore_threshold`, so a flat series is flagged as soon as it rises by the minimum delta, and at least `sigma_floor_usd`), so $5/day jumping to $500 is caught, and so is a steady $1,000/day service rising 25%. A reading is flagged as an anomaly only when **both** conditions hold: the robust z-score exceeds `zscore_threshold` (default 3.5, the conventional cut-off for MAD scores) *and* the relative increase beats `anomaly_min_delta_pct` (default 20%). The double condition matters — the z-score catches statistically unusual jumps, while the minimum delta filters out "statistically unusual but who cares" noise on near-zero services. Services with fewer than `min_history_days` days of spend (default 7) are still *learning* and are never flagged; services that bill on fewer than half of the days are compared against their own billed days, so a normal run is not a spike. Set `same_weekday_baseline: true` to compare each day only with the same weekday, which suppresses weekly patterns such as a Saturday batch job. Anomalies land in the store as `CostSnapshot` rows with `is_anomaly = true`.
+A `collect.CostSource` adapter polls your billing API on `cost.poll_interval` (default 6h; after a failed check it retries within minutes). The first check looks for spikes in the last 30 days, and a check after downtime covers the days it missed, still in one request. Spikes that had already ended by then, with no deploy nearby, are filed as closed and never alerted about. Tax, support, credits, refunds and one-off reservation fees are left out, because no deploy causes them and they land on one day of the month. For every service it sees, it maintains a rolling 30-day baseline of daily spend (days with no billing count as zero). The baseline uses the **median and the median absolute deviation (MAD)** rather than the mean and standard deviation: a past spike does not inflate it and hide the next one, and a perfectly flat history still has a usable spread (a floor derived from `anomaly_min_delta_pct` and `zscore_threshold`, so a flat series is flagged as soon as it rises by the minimum delta, and at least `sigma_floor_usd`), so $5/day jumping to $500 is caught, and so is a steady $1,000/day service rising 25%. A reading is flagged as an anomaly only when **both** conditions hold: the robust z-score exceeds `zscore_threshold` (default 3.5, the conventional cut-off for MAD scores) *and* the relative increase beats `anomaly_min_delta_pct` (default 20%). The double condition matters — the z-score catches statistically unusual jumps, while the minimum delta filters out "statistically unusual but who cares" noise on near-zero services. Services with fewer than `min_history_days` days of spend (default 7) are still *learning* and are never flagged; services that bill on fewer than half of the days are compared against their own billed days, so a normal run is not a spike. Set `same_weekday_baseline: true` to compare each day only with the same weekday, which suppresses weekly patterns such as a Saturday batch job. Anomalies land in the store as `CostSnapshot` rows with `is_anomaly = true`.
 
 ### ❷ The deploy receivers — *push*
 
@@ -204,9 +205,11 @@ The engine is built to be re-run safely. An edge is identified by its `(anomaly,
 
 ### ❺ Narrative + alert
 
-For high-confidence edges only, the engine asks the `NarrativeGenerator` for a 2–3 sentence explanation written for a human at 9am: what spiked, by how much, which deploy is implicated, and what to consider doing. The generator is whichever LLM adapter you configured — Anthropic, OpenAI, a local Ollama model, any OpenAI-compatible endpoint — or the built-in template that needs no network calls at all. The result is sent through every configured `notify.Notifier` in turn; a failing notifier is logged and never stops the others.
+Every alert about a likely cause comes with a 2–3 sentence explanation: what spiked, by how much, what the deploy changed, and what to check next. Without an LLM it is a fixed sentence that needs no network calls. With one (Anthropic, OpenAI, a local Ollama model, any OpenAI-compatible endpoint) it is written for that spike, and people can also press **Explain with AI** for any suspect in the UI. If the LLM is down or slow, the alert goes out on time with the fixed sentence. The result is sent through every configured `notify.Notifier` in turn; a failing notifier is logged and never stops the others. The alert links to the suspected pull request or commit: Slack links its name, and the webhook sends it as `change_url` (empty when costblame has no page to point at).
 
-Alerts are delivered through an outbox: an edge is only marked as alerted after a notifier accepts it. If delivery fails (Slack is down, the webhook times out), the alert stays queued and is retried every cycle for up to 48 hours instead of being lost, and an anomaly processed twice after a crash does not send twice. Delivery is therefore **at-least-once**: when one of several notifiers fails, the alert is retried and the ones that already succeeded may receive it again.
+Alerts are delivered through an outbox that tracks each destination separately. If one is down it is retried with growing waits (from a minute up to an hour) for 48 hours, without holding up the others or making them repeat. A deploy is named once per spike, however many days the spike lasts. Delivery is at-least-once: a crash between sending and recording can repeat an alert.
+
+Three more alerts don't depend on a deploy: a spike with no clear cause, a spike that has ended (with its total cost, and whether spend really came back down), and costblame being unable to read the bill. See [Alerts](#alerts-email-slack-anything).
 
 ### ❻ The feedback loop
 
@@ -283,8 +286,8 @@ The service match is worth 30% of a score, and **a deploy with no service match 
 
 | Source | PR / author | Changed files → services | Without extra setup |
 |---|---|---|---|
-| GitHub | PR number, title, author, labels (needs `sources.github.token`) | PR file list (needs the token) | No token: only a `correlation.service_map` rule |
-| GitLab | MR title and author when the pipeline has one; otherwise the pipeline's user, then the commit author | The commit's diff via the API (needs `sources.gitlab.token`, `read_api`) | No token: only a `correlation.service_map` rule |
+| GitHub | PR number, title, author, labels; the commit's author when there was no PR (needs `sources.github.token`) | The PR's or commit's file list (needs the token) | No token: only a `correlation.service_map` rule |
+| GitLab | MR number, title and author (needs `sources.gitlab.token`); otherwise the pipeline's user, then the commit author | The commit's diff via the API (needs `sources.gitlab.token`, `read_api`) | No token: only a `correlation.service_map` rule |
 | ArgoCD | none — a sync event carries no author or PR | none — a sync event carries no files | Only a `correlation.service_map` rule |
 
 `costblame serve` logs a warning at startup for any enabled source that has neither a token nor a rule, since its deploys would be stored but could never alert.
@@ -420,9 +423,48 @@ costblame tui       # terminal UI (separate terminal)
 costblame report    # print the blame table to stdout
 ```
 
+### First run: guided setup
+
+You do not need to write a config file to get started. Start costblame and open it in a browser:
+
+1. **Create the first administrator.** Open the link that `costblame serve` prints in its log. It carries a one-time setup token and fills it in for you (see [Authentication](#authentication)).
+2. **Connect your cloud bill.** The page walks through creating a read-only AWS key, with commands to copy, or through using the server's own AWS access (an IAM role or `AWS_*` variables). **Save & test connection** reads the bill and shows what it found, or says in plain words what is wrong. The last 30 days appear on Home straight away. Each check makes at least three Cost Explorer requests, which AWS bills at about $0.01 each; raise `cost.poll_interval` (default `15m`) to check less often.
+3. **Connect where you deploy.** Pick GitHub Actions, GitLab CI or ArgoCD and follow the steps on its page: costblame creates the webhook secret and shows the exact values to paste. The page updates by itself when the first event arrives, and only then does the step count as done: a source is *connected* once a delivery that passed its signature or token check has been received.
+4. **Optional:** email or Slack alerts (with a test message) and an AI provider (with a sample explanation).
+
+Until steps 2 and 3 are complete, Home shows them as a checklist with the next one highlighted. Everything takes effect immediately; there is no restart.
+
+**Just looking?** Choose **See a demo** in the sidebar. It opens a sample workspace (a made-up company with a month of spend, a few spikes and the deploys behind them) where you can confirm and dismiss freely. The demo lives in memory, apart from your database: nothing in it reaches your real pages, the API, the audit log or an alert.
+
+**Where the settings live.** Values you enter are stored in the database. Secrets (tokens, API keys, webhook secrets) are encrypted with AES-256-GCM, bound to the field they belong to. They are never shown again, except webhook secrets, which an administrator can see because they must be pasted into another system. The key comes from `COSTBLAME_SECRET_KEY` (32 random bytes, base64) if set; otherwise costblame creates `costblame.key` (mode `0600`) next to the database. Be clear about what this buys you: with the default key file, the key sits beside the data (in Docker, on the same volume), so it protects a copy of the database file taken on its own, not a compromised host. Set `COSTBLAME_SECRET_KEY` from a secret store to separate them. If the key is lost, the setup page asks you to enter those secrets again; nothing crashes.
+
+**Config files still win.** Anything set in `costblame.yaml` or the environment (including the conventional `GITHUB_TOKEN`, `SLACK_BOT_TOKEN`, `ANTHROPIC_API_KEY`, …) keeps working exactly as before. A section with any such value is shown as *set by your config file or environment* and is read-only in the UI, so a setting never has two sources. Only the connection settings are in the UI; tuning (`correlation.*`, `service_map`, `tag_keys`) stays in the config file.
+
+**Existing installs.** costblame has always started an AWS poller with the default AWS credentials, and still does, so a server with an IAM role keeps collecting and step 1 shows as connected after the first successful collection. Home shows the remaining steps next to the data you already have.
+
 ### Upgrading
 
 `costblame serve` and `costblame migrate` apply schema migrations automatically, each inside a transaction. **Back up the database first** (copy `costblame.db`, including any `-wal`/`-shm` files, or run `sqlite3 costblame.db ".backup costblame.bak"`). Migration `003` merges duplicate blame edges, keeping one that a human reviewed, and deletes the extra rows; it also backfills alert bookkeeping so alerts that were already handled are not re-sent after the upgrade.
+
+---
+
+## Web UI
+
+The server also serves a browser UI on the same port, behind a sign-in (see [Authentication](#authentication)):
+
+| Page | What it shows |
+|---|---|
+| **Home** (`/`) | The setup steps that are left, then the open spikes with their top suspect, what the ones still running add to the bill each day, where the month is heading, and the last 30 days of spend by day and by service. |
+| **Spikes** (`/anomalies`) | Every flagged cost spike with its status, whether it is still running, what it has cost so far, suspects and best score; filter tabs (`?state=`) with counts. |
+| **Spike** (`/anomalies/{id}`) | What happened, what probably caused it, and your decision: **every suspect deploy ranked by confidence, with Confirm and Dismiss on each**, including low-confidence ones. The chart carries on after the spike, so you can see whether a fix worked. A spike no deploy caused can be **closed with a reason**, and reopened. |
+| **Services** (`/services`, `/services/{name}`) | Every service with its normal day and its week against the week before; and one service in full: 90 days of spend, its spikes and their causes, and the deploys that touched it. |
+| **Suspects** (`/blame`, `/blame/{id}`) | Every suspect across spikes, and one suspect in full: the explanation, the deploy, and each score factor with its weight. |
+| **Deploys** (`/deploys`) | The deploys costblame has been told about, and which cloud services each one touches. |
+| **Setup** (`/setup`) | The guided setup, and afterwards the state of every connection. Administrators change settings; members see the status read-only. |
+| **Guide** (`/guide`) | How costblame works, what to do with a spike, how scores add up, and what to check when something looks wrong. |
+| **Demo** (`/demo`) | The same pages over sample data, labelled as such. |
+
+Lists show the newest 50 rows and say how many match, so a truncated list is never mistaken for the whole story. The UI has no paging yet (tracked in #22); the API pages with `?limit=` and `?offset=`. After you Confirm or Dismiss a row, only that row updates: the state badge and counts elsewhere on the page refresh on reload.
 
 ---
 
@@ -448,7 +490,7 @@ Everything lives in `costblame.yaml` **or** environment variables — env wins, 
 ```yaml
 cost:
   provider: aws                 # billing adapter — implement collect.CostSource to add more
-  poll_interval: 15m
+  poll_interval: 6h             # each check is a billed request; AWS updates the data up to three times a day
   lookback_days: 30             # baseline window (days)
   zscore_threshold: 3.5         # robust (median/MAD) z-score that counts as a spike
   min_history_days: 7           # days with spend needed before a service can be flagged
@@ -457,10 +499,20 @@ cost:
   anomaly_min_delta_pct: 20.0   # ignore spikes smaller than this
   aws:                          # settings for the selected provider
     region: us-east-1
-    granularity: DAILY          # DAILY or HOURLY
+    # Charge types (Cost Explorer RECORD_TYPE) left out of every figure. These are
+    # the defaults; [] counts everything.
+    exclude_charge_types: [Tax, Support, Credit, Refund, Upfront, RIFee, "Recurring reservation fee", SavingsPlanUpfrontFee]
+    spike_details: true         # one extra request per spike, to see what went up inside the service
 
 server:
-  api_token: ""                 # protects the web UI and /api; blank = generated at startup (see logs)
+  api_token: ""                 # machine token for scripts calling /api; blank = generated at startup (see logs)
+  public_url: ""                # e.g. https://costblame.example.com, for links in alerts
+  secure_cookies: false         # set true behind an HTTPS proxy so the session cookie is marked Secure
+
+auth:                           # browser sign-in (see Authentication)
+  session_ttl: 168h             # a login lasts at most this long (7 days)
+  idle_timeout: 12h             # ...and ends sooner if unused for this long
+  bootstrap_token: ""           # first-run setup token; blank = generated and printed at startup
 
 database:
   driver: sqlite
@@ -489,7 +541,22 @@ notify:                         # every configured destination gets the alert
   slack:
     bot_token: "xoxb-..."
     channel: "C0EXAMPLE"
+    signing_secret: ""          # adds Confirm / Dismiss buttons; see Integrations
     min_confidence: 0.65
+  email:                        # any SMTP server
+    host: "smtp.example.com"
+    port: 587
+    security: auto              # auto (TLS on 465, STARTTLS otherwise), tls, starttls or none
+    username: ""                # blank = no sign-in
+    password: ""
+    from: "costblame@example.com"
+    to: ["team@example.com"]
+  rules:                        # what to alert on besides "this deploy probably did it"
+    unexplained: true           # spikes no deploy explains...
+    min_extra_usd: 25           # ...costing at least this much more than a usual day
+    spike_over: true
+    check_failed: true          # the bill can't be read
+    weekly: false               # a summary of each week, on Tuesday
   webhook:                      # escape hatch for any other tool
     url: "https://example.com/hooks/costblame"
     min_confidence: 0.65
@@ -518,8 +585,15 @@ Any YAML key maps to `COSTBLAME_<SECTION>_<KEY>` (dots become underscores): `COS
 | `COSTBLAME_SOURCES_GITHUB_DEPLOY_WORKFLOWS` | Comma-separated workflows that count as deploys, e.g. `Deploy,release.yml` |
 | `GITLAB_WEBHOOK_SECRET`, `GITLAB_TOKEN` | Enables the GitLab source; the token (`read_api`) adds changed-file enrichment |
 | `ARGOCD_WEBHOOK_TOKEN` | Bearer token ArgoCD must send (required to enable the ArgoCD source) |
-| `COSTBLAME_SERVER_API_TOKEN` | Token for the web UI and `/api` (generated at startup if unset) |
+| `COSTBLAME_SERVER_API_TOKEN` | Token for scripts calling `/api` (generated at startup if unset) |
+| `COSTBLAME_SERVER_SECURE_COOKIES` | `true` when TLS is terminated in front of costblame |
+| `COSTBLAME_AUTH_BOOTSTRAP_TOKEN` | Fixed first-run setup token (generated and logged if unset) |
+| `COSTBLAME_SECRET_KEY` | Key (32 random bytes, base64) that encrypts secrets saved in the setup UI; a key file next to the database is used if unset |
 | `SLACK_BOT_TOKEN`, `SLACK_CHANNEL` | Enables Slack alerts |
+| `SLACK_SIGNING_SECRET` | Adds working Confirm / Dismiss buttons to Slack alerts |
+| `COSTBLAME_NOTIFY_EMAIL_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `_FROM`, `_TO` | Enables email alerts; `_TO` is comma-separated |
+| `COSTBLAME_SERVER_PUBLIC_URL` | Address people use to open costblame, for links in alerts |
+| `COSTBLAME_COST_POLL_INTERVAL` | How often to check the bill, e.g. `12h` (default `6h`) |
 
 Explicit config (YAML or `COSTBLAME_*`) always wins over conventional fallbacks.
 
@@ -529,23 +603,54 @@ Explicit config (YAML or `COSTBLAME_*`) always wins over conventional fallbacks.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/blame` | List recent blame edges (resolved + confirmed) |
+| `GET` | `/api/blame` | List blame edges, newest first. `?status=` takes a comma-separated list of `pending`, `resolved`, `confirmed`, `dismissed`, `all`, or `active` (the default: everything except dismissed, **including pending**); `?limit=` (default 20, max 200) and `?offset=` page it |
 | `GET` | `/api/blame/:id` | Get a single blame edge by its edge ID |
 | `POST` | `/api/blame/:id/confirm` | Mark edge as confirmed (boosts historical scoring) |
 | `POST` | `/api/blame/:id/dismiss` | Mark edge as dismissed (false positive) |
-| `GET` | `/api/anomalies` | List unblamed cost anomalies |
+| `GET` | `/api/anomalies` | List every cost anomaly with its `state`, `edge_counts` and best `top_score`. `?state=` takes a comma-separated list of `candidates`, `resolved`, `unblamed`, `confirmed`, `dismissed`, `closed`, or `all` (default); `?limit=` (default 50, max 200) and `?offset=` page it |
 | `GET` | `/api/anomalies/:id/blame` | List every candidate blame edge for one anomaly, best first |
 | `GET` | `/healthz` | Health check — returns `ok` (no auth) |
 
+### Anomaly states
+
+Each anomaly is in exactly one state, summarising its candidate blame edges and whether someone closed it (a confirmed edge outranks a closed spike, which outranks an alerted edge, which outranks unreviewed candidates):
+
+| State | Meaning |
+|---|---|
+| `candidates` | Deploys were found but none was confident enough to alert (every edge is `pending`). These are the most common outcome and the ones worth a look. |
+| `resolved` | The top candidate scored above the alert threshold and an alert was sent. |
+| `confirmed` | A person confirmed one of the candidates. |
+| `dismissed` | Every candidate was dismissed as a false positive. |
+| `closed` | A person closed it in the UI with a reason other than a deploy. It is no longer scored or alerted about. costblame does this itself for spikes that were over before it first looked. |
+| `unblamed` | No deploy in the lookback window scored high enough to keep. |
+
+Unknown `status` or `state` values return `400` with the accepted values, and empty pages are `[]`, never `null`. Before this, an anomaly whose only edges were pending dropped out of `/api/anomalies` (which listed only anomalies with *no* edges) and out of `/api/blame` (resolved and confirmed only), so it could not be reviewed anywhere. `GET /api/anomalies` used to return only the unblamed ones; use `?state=unblamed` for that.
+
 ### Authentication
 
-The web UI and everything under `/api` require the **API token** (`server.api_token` / `COSTBLAME_SERVER_API_TOKEN`). Send it as a bearer token, or as the password in HTTP Basic auth with any username — browsers show a login prompt, `curl -u :$TOKEN` works too:
+People sign in with a **username and password**; scripts use an **API token**.
+
+**First run.** While no user exists, every page redirects to `/setup-admin`. The page asks for a one-time setup token, which `costblame serve` prints in its log (as part of a link that fills it in), and creates the first administrator, who is signed in straight away. Once an administrator exists `/setup-admin` returns `404`. Set `auth.bootstrap_token` if you want to choose the token (for example to provision it from a secret store).
+
+**Roles.** An *administrator* can do everything, plus manage users (`/admin/users`: create, change role, disable or enable, reset a password) and read the audit log (`/admin/audit`). A *member* can use the product and review blame (confirm or dismiss), and manage their own account at `/account` (change password, see and sign out their sessions). The last active administrator cannot be demoted or disabled.
+
+**Who did what.** Confirming or dismissing a blame edge records the reviewer and time on the edge. Sign-ins (and failed or throttled attempts), logouts, user and password changes and reviews go to the audit log. Passwords and tokens are never recorded.
+
+**Sessions and passwords.** Passwords are hashed with argon2id (at least 12 characters). A session is an opaque random token in an `HttpOnly`, `SameSite=Lax` cookie; only its SHA-256 is stored, so a leaked database cannot be replayed. Sessions end after `auth.session_ttl`, after `auth.idle_timeout` of inactivity, on sign-out, and immediately when a user is disabled; changing or resetting a password signs that user out everywhere else. Repeated failed sign-ins are throttled per account and per address, and an unknown user takes the same time as a wrong password. The cookie is marked `Secure` on HTTPS requests, or always with `server.secure_cookies: true` — set that when a proxy terminates TLS (costblame does not trust `X-Forwarded-Proto`). Do not set it if you reach costblame over plain HTTP from another machine: the browser discards a `Secure` cookie there and you would be sent back to the sign-in page. (`http://localhost` is fine either way.) State-changing requests that a browser marks as cross-site are rejected (CSRF protection), including the sign-in form; scripts and `curl` are unaffected. Behind a reverse proxy, forward the original `Host` header so the same-origin check matches.
+
+**API token.** `/api/*` also accepts the token (`server.api_token` / `COSTBLAME_SERVER_API_TOKEN`) as a bearer token or as the password of HTTP Basic auth, so existing scripts keep working. It authenticates only `/api`; it does not open the web UI or the admin routes, and reviews made with it appear as `api-token`. If no token is configured, `costblame serve` generates one at startup and prints it, so a fresh install is never left open.
 
 ```bash
 curl -H "Authorization: Bearer $COSTBLAME_SERVER_API_TOKEN" http://localhost:8080/api/blame
 ```
 
-If no token is configured, `costblame serve` generates a random one at startup and prints it in the log, so a fresh install is never left open. It changes on every restart — set it explicitly for scripts and dashboards. State-changing requests that a browser marks as cross-site are rejected (CSRF protection); scripts and `curl` are unaffected. If you serve costblame behind a reverse proxy, forward the original `Host` header so same-origin checks match.
+**Locked out?** With shell access to the host, set a new password directly in the database (this also signs the user out everywhere and is audited):
+
+```bash
+read -rs PW && printf '%s\n' "$PW" | costblame user reset-password alice
+```
+
+> **Upgrading from the single-token UI:** the web UI no longer accepts the API token through a browser Basic-auth prompt. After upgrading, open the UI, follow the redirect to `/setup-admin` and create the first administrator using the setup token from the log. `/api` scripts need no change.
 
 Webhook receivers (`POST /webhooks/<source>`), `/healthz` and `/static/*` need no token — the receivers verify their own signatures or tokens (below). They are mounted on the same port for every enabled source.
 
@@ -574,6 +679,12 @@ Minimum IAM policy:
 
 Credentials come from the standard SDK chain (env vars, shared config, IAM role / instance profile — prefer roles in production).
 
+**What it costs.** AWS charges about $0.01 per Cost Explorer request. A check normally makes one request, so the default of every 6 hours is about $1.20 a month. Each spike adds one request, to see which kinds of usage went up inside the service (more if AWS splits a long answer over pages, and again if AWS later corrects that day by over 10%); `spike_details: false` turns that off. Each `tag_keys` role adds a request per check while an anomaly exists. Each restart and each **Check again** in the UI is also a check.
+
+**What is left out.** Tax, support, credits, refunds, and upfront and monthly reservation fees are excluded, so totals are lower than your invoice. Change the list with `cost.aws.exclude_charge_types`. The names are Cost Explorer `RECORD_TYPE` values; list the ones in your account with `aws ce get-dimension-values --dimension RECORD_TYPE --time-period Start=2026-01-01,End=2026-02-01`. If AWS refuses the filter, costblame logs a warning and counts every charge.
+
+Only daily data is supported. `granularity: HOURLY`, which earlier versions accepted, is now refused with an error.
+
 ### Deploy events: GitHub Actions
 
 1. Repo → **Settings → Webhooks → Add webhook**
@@ -582,7 +693,7 @@ Credentials come from the standard SDK chain (env vars, shared config, IAM role 
 4. Secret: the value of `sources.github.webhook_secret` (or `GITHUB_WEBHOOK_SECRET`)
 5. Events: select **Workflow runs**, and optionally **Deployment statuses**
 
-Set `sources.github.token` (or `GITHUB_TOKEN`) to enable PR metadata and changed-file enrichment. Without a token, deploys are still recorded but carry no PR, author or changed files, so they can't match a service or an author — scores for them stay low.
+Set `sources.github.token` (or `GITHUB_TOKEN`) to enable PR metadata and changed-file enrichment. A fine-grained token needs read-only access to **Pull requests** and **Contents** (the second is for commits pushed without a PR). Without a token, deploys are still recorded but carry no PR, author or changed files, so they can't match a service or an author — scores for them stay low.
 
 **Tell costblame which workflow is your deploy.** By default every successful, push-triggered run on `main`/`master`/`release/*`/`deploy/*` counts as a deploy — one per commit, so CI, lint and deploy runs for the same merge don't multiply, but the recorded time is whichever finishes first. For precise deploy times set `sources.github.deploy_workflows` (or `COSTBLAME_SOURCES_GITHUB_DEPLOY_WORKFLOWS="Deploy,Release"`). Entries match a workflow's name or file path, case-insensitively, with `*` globs, so `deploy.yml` keeps working if the workflow is renamed.
 
@@ -592,16 +703,18 @@ Whatever the filter, these are never deploys: `schedule` and `pull_request*` tri
 
 1. Project → **Settings → Webhooks**
 2. URL: `https://your-host:7890/webhooks/gitlab`
-3. Secret token: the value of `sources.gitlab.webhook_secret` (or `GITLAB_WEBHOOK_SECRET`)
+3. Secret token (not Signing token): the value of `sources.gitlab.webhook_secret` (or `GITLAB_WEBHOOK_SECRET`)
 4. Trigger: **Pipeline events**
 
-Successful pipelines on `main`/`master`/`release/*`/`deploy/*` branches are treated as deploys.
+Successful pipelines on `main`/`master`/`release/*`/`deploy/*` branches are treated as deploys. Scheduled and merge request pipelines are not. The deploy time is when the pipeline finished.
 
-Set `sources.gitlab.token` (or `GITLAB_TOKEN`) to a token with `read_api` scope, and `sources.gitlab.base_url` for a self-managed instance. Each deploy's changed files are then fetched from the commit's diff (up to 1,000 files) and mapped to services. Without a token, add a [service-map rule](#service-map) or GitLab deploys cannot match a service.
+Set `sources.gitlab.token` (or `GITLAB_TOKEN`) to a token with `read_api` scope, and `sources.gitlab.base_url` for a self-managed instance. Each deploy's changed files are then fetched from the commit's diff (up to 1,000 files) and mapped to services. The merge request and its author are looked up too, because GitLab's event only names whoever pressed merge. Without a token, add a [service-map rule](#service-map) or GitLab deploys cannot match a service.
 
 ### Deploy events: ArgoCD
 
 Set `sources.argocd.enabled: true` and `sources.argocd.token` (or `ARGOCD_WEBHOOK_TOKEN`), then point an ArgoCD notification webhook at `https://your-host:7890/webhooks/argocd` with the header `Authorization: Bearer <token>`. Without a token the receiver is not mounted — an open endpoint would let anyone inject fake deploys and frame an author.
+
+The setup page in the UI shows the exact ConfigMap entries. If you write your own trigger, use `oncePer: app.status.operationState.finishedAt`: with `app.status.sync.revision` ArgoCD can fire when it first sees a new commit, before that commit is deployed.
 
 A sync event carries no changed files, author or PR, so ArgoCD deploys can only match a service through a [service-map rule](#service-map) on the application name or repository. Without one they are stored as candidates but can never reach the alert threshold.
 
@@ -617,25 +730,67 @@ Leave `llm.provider` empty and costblame auto-detects from your environment:
 | `llm.base_url` | any OpenAI-compatible endpoint — Groq, Mistral, OpenRouter, vLLM, LM Studio, … |
 | nothing | clean template narratives — no LLM calls, ever |
 
-Pin a provider explicitly with `llm.provider` and override the model with `llm.model` (or `COSTBLAME_LLM_MODEL`).
+Pin a provider explicitly with `llm.provider` and override the model with `llm.model` (or `COSTBLAME_LLM_MODEL`). In the UI it is under **Alerts & AI → AI-written explanations**, with a sample to check that it works.
 
-### Alerts: Slack / anything
+The LLM only writes the explanation. Finding spikes, scoring deploys and deciding whether to alert never use it. For each explanation it receives the service, its costs and cost tags, and what went up inside it (usage types, regions and their costs). When a deploy is a suspect it also receives the pull request's number, title, author and team, the repository, environment and deploy time, up to five changed file names, and the reasons for the score. It never receives code or credentials.
 
-Slack uses a bot token + channel ID. For every other tool — incident management, ticketing, a custom dashboard — point `notify.webhook.url` at any HTTPS endpoint and you'll receive:
+A spike that no deploy explains can be explained too, from what went up inside the service. The AI is told to call that a possibility, not a cause.
+
+Pull request titles are written by anyone who can open one, so they are passed as data and not as instructions, and a reply containing a link, a web address, a mention or markup is thrown away. That stops a hostile title from putting a link in your alerts; it can't guarantee that the wording is right. Explanations are marked as written by AI, and `narrative_by` in the API names the provider.
+
+### Alerts: email, Slack, anything
+
+| Alert | `event` | Sent when |
+|---|---|---|
+| Likely cause | `cost_spike` | A service spiked and a deploy that touched it scores 65% or more |
+| No clear cause | `cost_spike_unexplained` | A spike costs at least `min_extra_usd` more than a usual day and nothing explains it 30 minutes after it was found |
+| It's over | `cost_spike_over` | The cost has been back down for two days. If instead it stays up, one alert with `settled: true` says so, and another follows if it comes down later |
+| Bill can't be read | `cost_check_failed` | Checks that used to work have failed for 30 minutes |
+| Bill can be read again | `cost_check_restored` | A check works after that |
+| Your week | `weekly_summary` | Off by default (`notify.rules.weekly`). Once a Monday-to-Sunday week is completely billed, normally on Tuesday |
+
+**Alerts & AI** in the UI lists recent alerts and whether each destination got them.
+
+#### Email
+
+Any SMTP server works; the setup page has a test button. Connections are encrypted: TLS on port 465, STARTTLS on every other port. If the server doesn't offer encryption, costblame refuses to send unless you set `security: none`, which is meant for a relay on your own network. Gmail needs an [app password](https://support.google.com/accounts/answer/185833), and Amazon SES needs its own SMTP credentials, not your AWS keys.
+
+#### Slack
+
+Slack uses a bot token + channel ID.
+
+To confirm or rule out a suspect from the alert itself, Slack must be able to reach costblame over HTTPS:
+
+1. In your Slack app, open **Interactivity & Shortcuts**, turn it on, and set the Request URL to `https://your-host/webhooks/slack`
+2. Under **Basic Information**, copy the **Signing Secret** into the setup page, or set `SLACK_SIGNING_SECRET`
+
+Alerts have buttons only when the signing secret is set. Anyone in the channel can use them. The verdict is recorded as `name (Slack)` and written to the audit log, and a click never overturns a decision someone already made.
+
+#### Everything else
+
+For every other tool — incident management, ticketing, a custom dashboard — point `notify.webhook.url` at any HTTPS endpoint and you'll receive every alert as JSON. Check `event`, since only `cost_spike` has a deploy:
 
 ```json
 {
+  "event": "cost_spike",
+  "title": "Cost spike: AWS Lambda (+145%)",
   "edge_id": "…",
   "service": "…",
   "delta_pct": 145.0,
   "amount_usd": 380.0,
   "pr_number": 847,
   "pr_author": "alice",
+  "change_url": "https://github.com/acme/api/pull/847",
   "confidence_score": 0.86,
   "narrative": "…",
-  "detected_at": "2026-06-10T14:32:00Z"
+  "detected_at": "2026-06-10T14:32:00Z",
+  "url": "https://costblame.example.com/anomalies/…"
 }
 ```
+
+`breakdown` lists what went up inside the service, biggest first, when it is known: `usage`, `region`, `amount_usd` and `normal_usd`.
+
+Other events use `normal_usd`, `extra_usd`, `days`, `settled` and `reason` where they apply, and `weekly_summary` has a `week` object; `title` and `narrative` are always in plain words.
 
 ---
 
@@ -657,13 +812,14 @@ type DeploySource interface {
 }
 
 // A narrative generator — any LLM, or none.
-type NarrativeGenerator interface {
+type Provider interface { // narrative.Provider; replies are checked for you
     Generate(ctx context.Context, edge models.BlameEdge) (string, error)
 }
 
 // An alert destination — anything that can receive a message.
 type Notifier interface {
-    Send(ctx context.Context, graph models.BlameGraph) error
+    Name() string // stable: identifies the destination in the delivery log
+    Send(ctx context.Context, a models.Alert) error // notify.Describe(a) words it for you
 }
 ```
 
@@ -686,7 +842,7 @@ Dismiss it — one API call or one keypress in the TUI. Every blame shows its fo
 No — those are just the adapters that ship today. Deploy sources already cover GitHub Actions, GitLab CI, and ArgoCD; narratives cover Anthropic, OpenAI, Ollama, and any OpenAI-compatible endpoint; alerts cover Slack and any webhook. Billing currently ships with AWS, and the `CostSource` interface is ready for more clouds.
 
 **What does it cost to run?**
-A single small Go process and a SQLite file — it runs comfortably on the tiniest VM you have. If you enable a hosted LLM, you pay for 2–3 sentences per high-confidence anomaly; with templates or a local model, narrative cost is zero.
+A single small Go process and a SQLite file — it runs comfortably on the tiniest VM you have. If you enable a hosted LLM, you pay for 2–3 sentences per high-confidence anomaly; with templates or a local model, narrative cost is zero. AWS charges for reading your bill through its API: about $1.20 a month at the default interval ([details](#billing-aws-cost-explorer)).
 
 **Is it a SaaS? Is there a paid tier?**
 No and no. MIT-licensed, self-hosted, yours.
@@ -701,11 +857,12 @@ No and no. MIT-licensed, self-hosted, yours.
 - **`internal/collect/gitlab` / `internal/collect/argocd`** — deploy adapters for GitLab CI pipeline events and ArgoCD sync events, following the same two-phase pattern.
 - **`internal/correlate/engine`** — the main loop: finds unblamed anomalies, scores deploy candidates, persists edges, triggers narratives and alerts.
 - **`internal/correlate/scorer`** — stateless, fully testable scoring logic. The `HistoryReader` interface is injected, so the scorer never touches the store directly.
-- **`internal/narrative`** — the `NarrativeGenerator` adapters: Anthropic, OpenAI-compatible (hosted or local), and a template fallback.
+- **`internal/narrative`** — the `Provider` adapters (Anthropic, OpenAI-compatible), the checks on what they return, and the fixed-sentence fallback.
 - **`internal/store/sqlite`** — embedded storage, WAL mode. Three tables: `cost_snapshots`, `deploy_events`, `blame_edges`.
 - **`internal/api`** — stdlib HTTP server (Go 1.22 pattern routing).
 - **`internal/tui`** — interactive terminal UI: blame timeline with drill-down.
-- **`internal/notify`** — the `Notifier` interface with fan-out, plus Slack and generic webhook adapters.
+- **`internal/notify`** — the `Notifier` interface and the wording of alerts, plus email, Slack and generic webhook adapters.
+- **`internal/alert`** — decides which alerts to raise, and delivers each one to every destination with retries.
 
 ---
 

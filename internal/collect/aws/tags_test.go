@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	cetypes "github.com/aws/aws-sdk-go-v2/service/costexplorer/types"
 )
 
 func TestParseTagGroupKey(t *testing.T) {
@@ -123,7 +121,7 @@ func collectFixture(tagKeys map[string]string, tagSpend func(key, svc string, da
 		},
 		tagSpend: tagSpend,
 	}
-	src := &CESource{client: fake, region: "us-east-1", granularity: cetypes.GranularityDaily,
+	src := &CESource{client: fake, region: "us-east-1",
 		lookbackDays: 30, detector: testDetector(), tagKeys: tagKeys}
 	return src, fake, from, from.AddDate(0, 0, 1)
 }
@@ -196,8 +194,8 @@ func TestCollect_NoTagKeysMeansNoExtraCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fake.tagCalls.Load() != 0 || fake.calls.Load() != 3 {
-		t.Errorf("calls = %d (%d tag), want exactly the 3 detection calls", fake.calls.Load(), fake.tagCalls.Load())
+	if fake.tagCalls.Load() != 0 || fake.calls.Load() != 1 {
+		t.Errorf("calls = %d (%d tag), want exactly the one detection call", fake.calls.Load(), fake.tagCalls.Load())
 	}
 	for _, s := range snaps {
 		if len(s.Tags) != 0 {

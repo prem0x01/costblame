@@ -1,6 +1,7 @@
 {{define "content"}}
 <div id="setup-live"
      hx-get="/setup" hx-select="#setup-live" hx-target="#setup-live" hx-swap="outerHTML"
+     hx-disinherit="*"
      hx-trigger="every 10s">
 
 <div class="page-head">

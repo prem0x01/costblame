@@ -1,22 +1,21 @@
 {{define "blame_row.html"}}
 <tr id="blame-row-{{.ID}}">
-  <td>{{if .CostSnapshot}}{{.CostSnapshot.Service}}{{else}}(unknown){{end}}</td>
-  <td>{{if .CostSnapshot}}{{signedPct .CostSnapshot.DeltaPct}}{{end}}</td>
-  <td>{{pct .ConfidenceScore}}</td>
-  <td>
-    {{if .DeployEvent}}
-      <a class="plain" href="/blame/{{.ID}}">#{{.DeployEvent.PRNumber}}</a>
-    {{else}}
-      <a class="plain" href="/blame/{{.ID}}">view</a>
-    {{end}}
+  <td class="full">
+    <a class="cell-title" href="{{link "/blame"}}/{{.ID}}">{{deployTitle .DeployEvent}}</a>
+    <span class="cell-sub">{{with .DeployEvent}}{{if .PRAuthor}}@{{.PRAuthor}}, {{end}}{{deployRef .}} in {{.Repository}}{{end}}</span>
   </td>
-  <td>{{if .DeployEvent}}@{{.DeployEvent.PRAuthor}}{{end}}</td>
-  <td><span class="badge badge-{{.Status}}">{{.Status}}</span></td>
-  <td class="muted">{{if .DeployEvent}}{{.DeployEvent.OccurredAt.Format "Jan 2 15:04"}}{{end}}</td>
-  <td class="actions">
-    {{if eq .Status "resolved"}}
-      <button class="btn btn-confirm" hx-post="/blame/{{.ID}}/confirm" hx-vals='{"view":"row"}' hx-target="closest tr" hx-swap="outerHTML swap:120ms settle:250ms">Confirm</button>
-      <button class="btn btn-dismiss" hx-post="/blame/{{.ID}}/dismiss" hx-vals='{"view":"row"}' hx-target="closest tr" hx-swap="outerHTML swap:120ms settle:250ms">Dismiss</button>
+  <td class="full">
+    {{if .CostSnapshot}}<a class="cell-title" href="{{link "/anomalies"}}/{{.CostSnapshotID}}">{{.CostSnapshot.Service}}</a>
+    <span class="cell-sub up">{{signedMoney .CostSnapshot.DeltaUSD}}{{per .CostSnapshot.Granularity}}, {{signedPct .CostSnapshot.DeltaPct}}</span>{{else}}<span class="muted">unknown</span>{{end}}
+  </td>
+  <td class="score">{{template "confidence" .ConfidenceScore}}</td>
+  <td>{{template "status_label" .Status}}{{with .DeployEvent}}<span class="cell-sub" title="{{when .OccurredAt}}">deployed {{ago .OccurredAt}}</span>{{end}}</td>
+  <td class="actions-cell">
+    {{if or (eq .Status "pending") (eq .Status "resolved")}}
+    <div class="actions">
+      <button class="btn" hx-post="{{link "/blame"}}/{{.ID}}/confirm" hx-vals='{"view":"row"}' hx-target="closest tr" hx-swap="outerHTML">Confirm</button>
+      <button class="btn btn-dismiss" hx-post="{{link "/blame"}}/{{.ID}}/dismiss" hx-vals='{"view":"row"}' hx-target="closest tr" hx-swap="outerHTML">Dismiss</button>
+    </div>
     {{end}}
   </td>
 </tr>

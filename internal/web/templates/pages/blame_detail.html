@@ -1,52 +1,87 @@
 {{define "content"}}
-{{$e := .Edge}}
-<h1>{{if $e.CostSnapshot}}{{$e.CostSnapshot.Service}}{{else}}Blame edge{{end}} cost spike</h1>
-
-<div class="detail-section">
+{{$e := .Edge}}{{$d := $e.DeployEvent}}{{$a := $e.CostSnapshot}}
+<div class="crumbs"><a href="{{link "/anomalies"}}">Spikes</a><span>/</span>{{if $a}}<a href="{{link "/anomalies"}}/{{$e.CostSnapshotID}}">{{$a.Service}}</a><span>/</span>{{end}}<span>{{deployRef $d}}</span></div>
+<div class="page-head">
+  <div>
+    <h1 class="display small">{{deployTitle $d}}</h1>
+    <p class="page-subtitle">Suspected of causing the {{if $a}}<a class="plain" href="{{link "/anomalies"}}/{{$e.CostSnapshotID}}">{{$a.Service}} spike</a> on {{day $a.PeriodStart $a.Granularity}}{{else}}spike{{end}}.</p>
+    {{template "change_link" $d}}
+  </div>
   {{template "status_badge.html" $e}}
 </div>
 
-{{if $e.Narrative}}
-<div class="detail-section">
-  <p>{{$e.Narrative}}</p>
+<div class="summary">
+    {{if $e.Narrative}}{{else if and $a $d}}<p>{{$a.Service}} spend rose {{signedMoney $a.DeltaUSD}}{{per $a.Granularity}} ({{signedPct $a.DeltaPct}}). This deploy landed {{lead $d.OccurredAt $a.PeriodStart}} it and is a <strong>{{confidenceLabel $e.ConfidenceScore | lower}}</strong> at {{pct $e.ConfidenceScore}} confidence. It stayed below the alert threshold, so no alert was sent.</p>
+    {{else}}<p>The spike or the deploy for this suspect is no longer stored.</p>{{end}}
+  {{template "explain.html" .Explain}}
 </div>
-{{end}}
 
-{{if $e.CostSnapshot}}
-<div class="detail-section">
-  <h2>Cost anomaly</h2>
-  <p>
-    {{money $e.CostSnapshot.AmountUSD}} (was {{money $e.CostSnapshot.PrevAmountUSD}}, {{signedPct $e.CostSnapshot.DeltaPct}})<br>
-    <span class="muted">Period starting {{$e.CostSnapshot.PeriodStart.Format "Jan 2 15:04 UTC"}}</span>
-  </p>
-  <div class="chart-wrap">
-    <h2 class="chart-title">{{$e.CostSnapshot.Service}} &middot; last {{len .History}} periods</h2>
-    {{sparkline .History}}
+{{if $a}}
+<section>
+  <div class="section-head">
+    <h2>{{$a.Service}} spend</h2>
+    <div class="legend"><span><i></i>Spend</span><span><i class="l-base"></i>Normal</span><span><i class="l-spike"></i>Spike</span><span><i class="l-deploy"></i>This deploy</span></div>
   </div>
-</div>
+  {{costChart .History $a (slice1 $e) .Course}}
+</section>
 {{end}}
 
-{{if $e.DeployEvent}}
-<div class="detail-section">
-  <h2>Most likely deployment</h2>
-  <p>
-    PR #{{$e.DeployEvent.PRNumber}} &mdash; &ldquo;{{$e.DeployEvent.PRTitle}}&rdquo; by @{{$e.DeployEvent.PRAuthor}}<br>
-    <span class="muted">Deployed {{$e.DeployEvent.OccurredAt.Format "Jan 2 15:04 UTC"}} to {{$e.DeployEvent.Repository}} ({{$e.DeployEvent.Branch}})</span>
-  </p>
-</div>
-{{end}}
+<div class="two-col">
+  <div>
 
-<div class="detail-section">
-  <h2>Confidence factors</h2>
-  {{range $e.ConfidenceFactors}}
-  <div class="factor-row">
-    <div class="factor-head">
-      <span class="factor-name">{{.Name}}</span>
-      <span class="factor-score">{{pct .Score}}</span>
+    <div class="score-panel">
+      <div class="section-head">
+        <div><h2>Why this score</h2><p class="muted">Up to four checks, weighted and added up.</p></div>
+        <div class="suspect-score">{{scoreRing $e}}<b>{{pct $e.ConfidenceScore}}</b></div>
+      </div>
+      {{range $i, $f := $e.ConfidenceFactors}}{{with $f}}
+      <div data-arc="{{$i}}" class="factor-row{{if not .Weight}} skipped{{end}}">
+        <div class="factor-head">
+          <span class="factor-name"><i class="arc-key a{{$i}}"></i>{{factorLabel .Name}}</span>
+          <span class="factor-score">{{if .Weight}}{{pct .Score}}{{else}}<span class="muted">not used</span>{{end}}</span>
+        </div>
+        <div class="factor-bar"><div class="factor-bar-fill a{{$i}}" style="width: {{scoreWidth .Score}}"></div></div>
+        <span class="factor-reason">{{.Reason}}{{if .Weight}}. Counts for {{pct .Weight}} of the score.{{end}}</span>
+      </div>
+      {{end}}{{end}}
     </div>
-    <div class="factor-bar"><div class="factor-bar-fill" style="width: {{pct .Score}}"></div></div>
-    <span class="factor-reason">{{.Reason}}</span>
   </div>
-  {{end}}
+
+  <aside>
+    {{if $d}}
+    <div>
+      <h2>The deploy</h2>
+      <dl class="kv">
+        <dt>Author</dt><dd>{{if $d.PRAuthor}}@{{$d.PRAuthor}}{{else}}<span class="muted">unknown</span>{{end}}{{if $d.PRTeam}}, {{$d.PRTeam}}{{end}}</dd>
+        <dt>Change</dt><dd>{{if $d.PRNumber}}PR #{{$d.PRNumber}}, {{end}}<code>{{shortSHA $d.CommitSHA}}</code></dd>
+        <dt>Repository</dt><dd>{{$d.Repository}}{{if $d.Branch}} <span class="muted">@{{$d.Branch}}</span>{{end}}</dd>
+        {{if $d.Environment}}<dt>Environment</dt><dd>{{$d.Environment}}</dd>{{end}}
+        <dt>Deployed</dt><dd>{{when $d.OccurredAt}}{{if $a}}<br><span class="muted">{{lead $d.OccurredAt $a.PeriodStart}} the spike</span>{{end}}</dd>
+        {{if $d.InferredServices}}<dt>Touches</dt><dd>{{range $i, $s := $d.InferredServices}}<span class="chip">{{$s}}</span>{{end}}</dd>{{end}}
+        {{if $d.PRLabels}}<dt>Labels</dt><dd>{{range $i, $s := $d.PRLabels}}<span class="chip">{{$s}}</span>{{end}}</dd>{{end}}
+      </dl>
+      {{if $d.ChangedFiles}}
+      <h3 style="margin-top:20px">Changed files <span class="muted" style="font-weight:500">{{len $d.ChangedFiles}}</span></h3>
+      <ul class="files">{{range $i, $f := $d.ChangedFiles}}{{if lt $i 10}}<li title="{{$f}}">{{$f}}</li>{{end}}{{end}}</ul>
+      {{if gt (len $d.ChangedFiles) 10}}<p class="muted" style="font-size:.76rem;margin:.3rem 0 0">and {{add (len $d.ChangedFiles) -10}} more</p>{{end}}
+      {{else if not $d.PRNumber}}
+      <div class="hint-bar">No PR details. <a href="/setup/deploys">Add a GitHub token</a></div>
+      {{end}}
+    </div>
+    {{end}}
+
+    {{if $a}}
+    <div>
+      <h2>The spike</h2>
+      <dl class="kv">
+        <dt>Service</dt><dd>{{$a.Service}}</dd>
+        <dt>Extra spend</dt><dd class="up" style="font-weight:600">{{signedMoney $a.DeltaUSD}}{{per $a.Granularity}}, {{signedPct $a.DeltaPct}}</dd>
+        <dt>Since then</dt><dd>{{courseLabel .Course}}, {{money .Course.Extra}} {{if .Course.Running}}so far{{else}}in total{{end}}</dd>
+        <dt>Period</dt><dd>{{day $a.PeriodStart $a.Granularity}}</dd>
+      </dl>
+      <p style="margin:1rem 0 0"><a class="link-quiet" href="{{link "/anomalies"}}/{{$e.CostSnapshotID}}">See every suspect for this spike</a></p>
+    </div>
+    {{end}}
+  </aside>
 </div>
 {{end}}

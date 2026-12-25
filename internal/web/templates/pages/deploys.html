@@ -1,0 +1,44 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <h1>Deploys</h1>
+    <p class="page-subtitle">Everything costblame has been told about. When a service spikes, it looks for the cause in this list.</p>
+  </div>
+</div>
+
+{{if not .Deploys}}
+<div class="empty-state">
+  {{if .Status.HasDeploySource}}
+  <p>Connected, and waiting for your first deploy</p>
+  <p class="muted">The connection works. The next time a deploy succeeds, it appears here within a few seconds.</p>
+  {{else}}
+  <p>No deploys yet</p>
+  <p class="muted">costblame doesn't know where you deploy yet.</p>
+  <p><a class="btn btn-solid" href="/setup/deploys">Connect deploys</a></p>
+  {{end}}
+</div>
+{{else}}
+{{if .NoServices}}{{if not .Demo}}
+<div class="notice warn" role="note">
+  <div><strong>None of these deploys is tied to a cloud service.</strong> costblame can list them as suspects but can't be sure enough to alert. An access token lets it see which files each deploy changed.</div>
+  <a class="btn btn-solid" href="/setup/deploys">Add a token</a>
+</div>
+{{end}}{{end}}
+<div class="table-wrap">
+<table class="rows-stack">
+  <thead><tr><th>Deploy</th><th>Services it touches</th><th>When</th>{{if $.HasLinks}}<th aria-label="Change"></th>{{end}}</tr></thead>
+  <tbody>
+  {{range .Deploys}}
+  <tr>
+    <td class="full"><span class="cell-title wide" title="{{deployTitle .}}">{{deployTitle .}}</span><span class="cell-sub wide">{{if .PRAuthor}}@{{.PRAuthor}}, {{end}}{{deployRef .}} in {{.Repository}}{{if .Branch}}, {{.Branch}} branch{{end}}</span></td>
+    <td>{{range .InferredServices}}<span class="chip">{{.}}</span>{{else}}<span class="muted">none found</span>{{end}}</td>
+    <td class="muted nowrap" title="{{when .OccurredAt}}">{{ago .OccurredAt}}</td>
+    {{if $.HasLinks}}<td class="link-cell nowrap">{{template "change_link" .}}</td>{{end}}
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{if gt .Total (len .Deploys)}}<p class="muted list-note">Showing the newest {{len .Deploys}} of {{.Total}}.</p>{{end}}
+{{end}}
+{{end}}

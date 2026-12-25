@@ -11,11 +11,34 @@ import (
 	"time"
 
 	"github.com/prem0x01/costblame/internal/api/handlers"
+	"github.com/prem0x01/costblame/internal/auth"
 )
 
 // Server is the HTTP server for the REST API, webhook receiver, and web UI.
 type Server struct {
 	httpServer *http.Server
+}
+
+// Option configures New.
+type Option func(*options)
+
+type options struct {
+	auth          *auth.Service
+	secureCookies bool
+	audit         handlers.Auditor
+	webhooks      http.Handler
+}
+
+// WithWebhooks mounts one handler at POST /webhooks/{source}. It decides per
+// request which receiver (if any) is connected, so sources can be connected and
+// disconnected while the server runs.
+func WithWebhooks(h http.Handler) Option { return func(o *options) { o.webhooks = h } }
+
+// WithAuth turns on user accounts and sessions: browsers sign in at /login, the
+// API token keeps working for /api only, and admin routes need an administrator.
+// Without it the single API token protects everything.
+func WithAuth(svc *auth.Service, secureCookies bool) Option {
+	return func(o *options) { o.auth, o.secureCookies, o.audit = svc, secureCookies, svc }
 }
 
 // webUI is the subset of the web package Server needs — a Register method
@@ -31,19 +54,29 @@ type webUI interface {
 // The JSON REST API lives under /api; ui (if non-nil) gets the clean paths
 // ("/", "/blame", "/anomalies") for the browser UI.
 //
-// Everything except /webhooks/*, /static/* and /healthz requires apiToken
-// (bearer or Basic auth) and, for state-changing methods, a same-origin
-// request — see protect. An empty apiToken locks those routes entirely.
+// Everything except /webhooks/*, /static/*, /healthz and the sign-in and
+// first-run setup pages requires a signed-in user (session cookie); /api also
+// accepts apiToken as a bearer token or Basic password. State-changing methods
+// additionally need a same-origin request — see newGuard. Without WithAuth the
+// single apiToken protects everything and an empty one locks those routes.
 func New(
 	addr string,
 	apiToken string,
 	store handlers.BlameStore,
 	webhooks map[string]http.Handler,
 	ui webUI,
+	opts ...Option,
 ) *Server {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
 	mux := http.NewServeMux()
 
 	blame := handlers.NewBlameHandler(store)
+	if o.audit != nil {
+		blame.WithAuditor(o.audit)
+	}
 
 	// JSON REST API, namespaced under /api so it doesn't collide with the
 	// HTML UI's routes on the same paths (e.g. GET /blame vs GET /api/blame).
@@ -65,6 +98,10 @@ func New(
 		slog.Info("webhook receiver mounted", "path", "/webhooks/"+name)
 	}
 
+	if o.webhooks != nil {
+		mux.Handle("POST /webhooks/{source}", o.webhooks)
+	}
+
 	// Health check
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -74,13 +111,17 @@ func New(
 	return &Server{
 		httpServer: &http.Server{
 			Addr:         addr,
-			Handler:      loggingMiddleware(securityHeaders(protect(apiToken, mux))),
+			Handler:      loggingMiddleware(securityHeaders(newGuard(apiToken, o.auth, o.secureCookies, mux))),
 			ReadTimeout:  10 * time.Second,
 			WriteTimeout: 30 * time.Second,
 			IdleTimeout:  120 * time.Second,
 		},
 	}
 }
+
+// Handler returns the fully wrapped handler, for tests that drive the server
+// in-process.
+func (s *Server) Handler() http.Handler { return s.httpServer.Handler }
 
 // Start begins listening and blocks until ctx is cancelled.
 func (s *Server) Start(ctx context.Context) error {
@@ -120,6 +161,10 @@ type responseWriter struct {
 	http.ResponseWriter
 	status int
 }
+
+// Unwrap lets http.ResponseController reach the connection, for pages that need
+// longer than the write timeout.
+func (rw *responseWriter) Unwrap() http.ResponseWriter { return rw.ResponseWriter }
 
 func (rw *responseWriter) WriteHeader(code int) {
 	rw.status = code

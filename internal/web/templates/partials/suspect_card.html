@@ -1,0 +1,26 @@
+{{define "suspect_card.html"}}
+{{$e := .Edge}}{{$d := $e.DeployEvent}}
+<article class="suspect{{if eq .Rank 0}}{{if ne $e.Status "dismissed"}} top{{end}}{{end}}{{if eq $e.Status "dismissed"}} is-dismissed{{end}}" id="suspect-{{$e.ID}}" data-pin="{{$e.ID}}" data-status="{{$e.Status}}" tabindex="0" style="--n:{{.Rank}};view-transition-name:c-{{$e.ID}}">
+  <div class="suspect-score">{{scoreRing $e}}<b>{{pct $e.ConfidenceScore}}</b><small>{{confidence $e.ConfidenceScore}}</small></div>
+  <div class="suspect-main">
+    <div class="suspect-title"><a href="{{link "/blame"}}/{{$e.ID}}">{{deployTitle $d}}</a></div>
+    <div class="suspect-meta">
+      {{if $d}}{{if $d.PRAuthor}}@{{$d.PRAuthor}} shipped {{end}}<code>{{deployRef $d}}</code> in {{$d.Repository}}, <span title="{{when $d.OccurredAt}}">{{if $e.CostSnapshot}}{{lead $d.OccurredAt $e.CostSnapshot.PeriodStart}} the spike{{else}}{{ago $d.OccurredAt}}{{end}}</span>{{end}}
+    </div>
+    {{template "change_link" $d}}
+  </div>
+  <div class="suspect-side">
+    {{if or (eq $e.Status "pending") (eq $e.Status "resolved")}}
+    <div class="actions">
+      <button class="btn{{if eq .Rank 0}} btn-confirm{{end}}" hx-post="{{link "/blame"}}/{{$e.ID}}/confirm" hx-vals='{"view":"card","rank":"{{.Rank}}"}' hx-target="#suspect-{{$e.ID}}" hx-swap="outerHTML">Confirm cause</button>
+      <button class="btn btn-dismiss" hx-post="{{link "/blame"}}/{{$e.ID}}/dismiss" hx-vals='{"view":"card","rank":"{{.Rank}}"}' hx-target="#suspect-{{$e.ID}}" hx-swap="outerHTML">Not this one</button>
+    </div>
+    {{else}}{{template "status_label" $e.Status}}
+    {{if $e.ReviewedBy}}<span class="reviewed">by {{$e.ReviewedBy}}{{with $e.ReviewedAt}}, {{ago .}}{{end}}</span>{{end}}{{end}}
+  </div>
+  {{$pts := scorePoints $e}}<dl class="evidence">
+    {{range $i, $f := $e.ConfidenceFactors}}{{with $f}}<div data-arc="{{$i}}" class="{{if not .Weight}}none{{else if ge .Score 0.75}}strong{{end}}" title="{{.Reason}}"><dt><i class="arc-key a{{$i}}"></i>{{factorLabel .Name}}{{if .Weight}} <span>+{{index $pts $i}}</span>{{end}}</dt><dd>{{if .Weight}}{{evidence .}}{{else}}not used{{end}}</dd></div>
+    {{end}}{{end}}
+  </dl>
+</article>
+{{end}}

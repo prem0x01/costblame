@@ -63,6 +63,8 @@ func TestIgnoredPipelines(t *testing.T) {
 		"failed":         pipeline("main", "abc123", "failed"),
 		"feature branch": pipeline("feature/x", "abc123", "success"),
 		"no commit sha":  pipeline("main", "", "success"),
+		"schedule":       strings.Replace(pipeline("main", "abc123", "success"), `"sha"`, `"source":"schedule","sha"`, 1),
+		"merge request":  strings.Replace(pipeline("main", "abc123", "success"), `"sha"`, `"source":"merge_request_event","sha"`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := New("tok", Options{})
@@ -87,5 +89,18 @@ func TestWrongTokenRejected(t *testing.T) {
 	h := New("tok", Options{})
 	if rec := post(h, "nope", pipeline("main", "abc123", "success")); rec.Code != http.StatusUnauthorized {
 		t.Errorf("status = %d, want 401", rec.Code)
+	}
+}
+
+// The commit may be days older than the deploy. Both formats are from GitLab's
+// docs: the second is what versions before 19.0 send.
+func TestDeployTimeIsWhenThePipelineFinished(t *testing.T) {
+	want := time.Date(2026, 7, 11, 15, 26, 29, 0, time.UTC)
+	for _, at := range []string{"2026-07-11T15:26:29.000Z", "2026-07-11 15:26:29 UTC"} {
+		h := New("tok", Options{})
+		post(h, "tok", strings.Replace(pipeline("main", "abc123", "success"), `"sha"`, `"finished_at":"`+at+`","sha"`, 1))
+		if ev, ok := next(h, 2*time.Second); !ok || !ev.OccurredAt.Equal(want) {
+			t.Errorf("%s: deployed at %v, want %v", at, ev.OccurredAt, want)
+		}
 	}
 }

@@ -1,0 +1,89 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>How costblame works</h1>
+  <p class="page-subtitle">What it does for you, what to do when a spike appears, and what the words mean.</p>
+</div>
+
+<div class="prose">
+<section>
+  <h2>From your bill to a name</h2>
+  <ol class="flow">
+    <li><b>It reads your bill</b><span>Daily spend per AWS service, from Cost Explorer. The 30 days before each day set what's normal for it.</span></li>
+    <li><b>It hears about deploys</b><span>GitHub, GitLab or ArgoCD tells costblame each time something ships.</span></li>
+    <li><b>It spots a spike</b><span>A service is flagged when it costs far more than its usual day-to-day swing. New services need about a week of history first. When you connect your bill, the last 30 days are checked too.</span></li>
+    <li><b>It names suspects</b><span>Deploys from the three days before the spike are scored and ranked. A strong match can be sent to you by email or Slack.</span></li>
+  </ol>
+  {{if .HasDemo}}<p><a class="btn" href="/demo">See all of this in the demo</a></p>{{end}}
+</section>
+
+<section>
+  <h2>When a spike appears</h2>
+  <ol class="steps-plain">
+    <li><strong>Open it</strong> from <a class="plain" href="/">Home</a> or <a class="plain" href="/anomalies">Spikes</a>. The top of the page says how much extra it costs and when it began.</li>
+    <li><strong>Check the top suspect.</strong> The labels under each deploy say why it's there: how long before the spike it shipped, and whether it changed that service.</li>
+    <li><strong>Decide.</strong> Choose <em>Confirm cause</em> if that deploy did it, or <em>Not this one</em> to rule it out. A confirmed cause raises that author's score on the same service next time.</li>
+    <li><strong>No deploy to blame?</strong> If it was planned, or simply more traffic, <em>close the spike</em> at the bottom of its page and say why. It leaves Home, and whoever looks next sees your reason.</li>
+    <li><strong>Fix it</strong> with the person named on the deploy. costblame never changes your code or your cloud.</li>
+    <li><strong>See if it worked.</strong> The spike stays on Home while it costs money, even with a confirmed cause. Once the cost has been back down for two days, it counts as over.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>How sure is it?</h2>
+  <p>Each suspect gets a score from four checks. If a check has nothing to go on, it is left out and the others count for more.</p>
+  <table class="compact">
+    <thead><tr><th>Check</th><th>Question it asks</th><th class="right">Counts for</th></tr></thead>
+    <tbody>
+      <tr><td>Timing</td><td>Did it ship shortly before the spike?</td><td class="right num">40%</td></tr>
+      <tr><td>Service touched</td><td>Did it change the service that spiked?</td><td class="right num">30%</td></tr>
+      <tr><td>Team &amp; environment</td><td>Do the AWS cost tags match the deploy?</td><td class="right num">20%</td></tr>
+      <tr><td>Track record</td><td>Has this author caused a confirmed spike here before?</td><td class="right num">10%</td></tr>
+    </tbody>
+  </table>
+  <p>At <strong>65% or more</strong>, and only if the deploy touched the service, it counts as a strong match and an alert goes out. Anything lower waits for you to review.</p>
+</section>
+
+<section>
+  <h2>When you get an alert</h2>
+  <p>Alerts go to email, Slack or both. Turn them on under <a class="plain" href="/setup/extras">Alerts &amp; AI</a>, where you can also see which ones were delivered.</p>
+  <dl class="terms wide">
+    <dt>A likely cause</dt><dd>A service spiked and one deploy is a strong match. Once per deploy, however many days the spike lasts.</dd>
+    <dt>No clear cause</dt><dd>A service spiked by $25 a day or more (you can change this) and nothing explains it. Sent about half an hour after the spike is found, so late deploys can still be matched.</dd>
+    <dt>It's over</dt><dd>Sent after two quiet days, with what the spike cost in total. If the cost stops rising but doesn't come down, you hear that instead, and again if it does later.</dd>
+    <dt>The bill can't be read</dt><dd>Sent when checks have failed for half an hour, and again when they work.</dd>
+    <dt>Your week</dt><dd>Off unless you turn it on. What last week cost, what went up most, and where the month is heading. It comes on Tuesday, once Sunday's bill is complete.</dd>
+  </dl>
+</section>
+
+<section>
+  <h2>Does it use AI?</h2>
+  <p>Only if you want it to. Finding spikes and scoring deploys never uses AI. If an administrator <a class="plain" href="/setup/extras?open=ai#ai">turns it on</a>, AI writes a short explanation for alerts, and the <em>Explain with AI</em> button on a spike does the same for any suspect. It's always marked, and it can be wrong, so check it against the numbers before you act.</p>
+</section>
+
+<section>
+  <h2>Words you'll see</h2>
+  <dl class="terms">
+    <dt>Spike</dt><dd>A day when one service cost far more than normal.</dd>
+    <dt>Suspect</dt><dd>A deploy that landed close enough to a spike to be the cause.</dd>
+    <dt>Needs review</dt><dd>There are suspects, but none was a strong match. A person should look.</dd>
+    <dt>Alerted</dt><dd>The top suspect was a strong match. If email or Slack is connected, a message was sent.</dd>
+    <dt>No suspect</dt><dd>Nothing shipped near the spike, or costblame wasn't told about it.</dd>
+    <dt>Closed</dt><dd>Someone said what it was, and it wasn't a deploy. costblame closes a spike itself if it was already over when you connected your bill.</dd>
+    <dt>Normal day</dt><dd>The middle value of the two weeks before a spike, leaving out other spikes.</dd>
+    <dt>Still running</dt><dd>More than half of the rise is still there. <em>Easing off</em> means only the newest day is lower, and that day's bill may not be complete.</dd>
+    <dt>Heading for</dt><dd>What the month will cost if each day left costs the average of the last seven full days.</dd>
+  </dl>
+</section>
+
+<section>
+  <h2>If something looks wrong</h2>
+  <dl class="terms wide">
+    <dt>My deploys aren't showing up</dt><dd>Open <a class="plain" href="/setup/deploys">Setup, Deploys</a> and pick your tool. The page says whether an event has ever arrived. In GitHub, <em>Settings, Webhooks, Recent Deliveries</em> shows what was sent and what costblame answered.</dd>
+    <dt>Suspects never score above 65%</dt><dd>costblame can't tell which services your deploys change. Add an access token on the same page so it can see the changed files.</dd>
+    <dt>The bill looks a day behind</dt><dd>It is. AWS publishes costs with a delay, so costblame looks at the most recent complete day.</dd>
+    <dt>A spike has no &ldquo;What went up&rdquo; section</dt><dd>costblame asks AWS for it right after it finds a spike, for spikes up to two weeks old. If it isn't there after the next check, the server log says why.</dd>
+    <dt>The total is lower than my AWS bill</dt><dd>Tax, support, credits, refunds and one-off reservation fees are left out, because no deploy causes them and they would look like spikes. <code>cost.aws.exclude_charge_types</code> in the config file changes that.</dd>
+  </dl>
+</section>
+</div>
+{{end}}

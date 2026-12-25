@@ -32,6 +32,10 @@ const (
 	// before it is dropped from the outbox as stale. The effective limit is
 	// larger when the rescore window is (see alertCutoff).
 	maxAlertAge = 48 * time.Hour
+
+	// maxSpikeAge is how old a spike may be and still be news. Older ones turn up
+	// when a bill is first connected; they are on the pages, but nobody is messaged.
+	maxSpikeAge = 7 * 24 * time.Hour
 )
 
 // EngineStore is the subset of store.Store that the Engine requires.
@@ -48,9 +52,10 @@ type EngineStore interface {
 	ConfirmedBlameCount(ctx context.Context, author, service string) (int, error)
 }
 
-// NarrativeGenerator produces a human-readable blame narrative for a resolved edge.
-type NarrativeGenerator interface {
-	Generate(ctx context.Context, edge models.BlameEdge) (string, error)
+// Narrator explains an edge that is about to be alerted. It always returns
+// something, so an alert never waits for or loses its explanation.
+type Narrator interface {
+	Write(ctx context.Context, edge models.BlameEdge) models.Narrative
 }
 
 // Notifier sends blame alerts to configured channels (Slack, webhook, etc.).
@@ -69,7 +74,7 @@ type Notifier interface {
 type Engine struct {
 	store         EngineStore
 	scorer        *Scorer
-	narrative     NarrativeGenerator
+	narrative     Narrator
 	notifier      Notifier
 	interval      time.Duration
 	minScore      float64
@@ -84,7 +89,7 @@ type Engine struct {
 // minScore is the lower bound below which edges are discarded (noise filter).
 func NewEngine(
 	store EngineStore,
-	narrative NarrativeGenerator,
+	narrative Narrator,
 	notifier Notifier,
 	interval time.Duration,
 	minScore float64,
@@ -135,6 +140,10 @@ func (e *Engine) Run(ctx context.Context) {
 		}
 	}
 }
+
+// RunOnce runs a single correlation cycle and returns. Run calls it on a timer;
+// the demo workspace calls it once after seeding data.
+func (e *Engine) RunOnce(ctx context.Context) error { return e.correlateNew(ctx) }
 
 // correlateNew runs one cycle: re-score recent anomalies, score new ones, then
 // deliver any pending alerts.
@@ -279,11 +288,8 @@ func (e *Engine) processAnomaly(ctx context.Context, anomaly models.CostSnapshot
 			}
 			cand := &edges[i]
 			if ex, seen := byDeploy[cand.DeployEventID]; !seen || ex.Status == models.BlameStatusPending {
-				if narrative, err := e.narrative.Generate(ctx, *cand); err != nil {
-					slog.Warn("narrative generation failed", "edge_id", cand.ID, "err", err)
-				} else {
-					cand.Narrative = narrative
-				}
+				n := e.narrative.Write(ctx, *cand)
+				cand.Narrative, cand.NarrativeBy = n.Text, n.By
 				cand.Status = models.BlameStatusResolved
 			}
 			break // one alert per anomaly: the best candidate, whatever its state
@@ -362,6 +368,12 @@ func (e *Engine) deliverAlerts(ctx context.Context) {
 	}
 	for _, edge := range pending {
 		if edge.CostSnapshot == nil {
+			continue
+		}
+		if e.now().Sub(edge.CostSnapshot.PeriodEnd) > max(maxSpikeAge, 2*e.rescoreWindow) {
+			if err := e.store.MarkEdgeAlerted(ctx, edge.ID); err != nil {
+				slog.Error("skipping an alert about an old spike", "edge_id", edge.ID, "err", err)
+			}
 			continue
 		}
 		top := edge

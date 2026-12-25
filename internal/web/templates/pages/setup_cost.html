@@ -1,0 +1,122 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Set up costblame</h1>
+  <p class="page-subtitle">Connect your cloud bill and where you deploy, then choose how to be alerted.</p>
+</div>
+{{template "setup_stepper" .}}
+
+<div class="wizard-page">
+  <h2 class="wizard-title">Connect your cloud bill</h2>
+  <p class="wizard-lead">costblame reads what each AWS service costs per day and learns what's normal. It can't see or change anything else in your account.</p>
+
+  {{if .Notice}}<div class="form-ok" role="status">{{.Notice}}</div>{{end}}
+  {{if .Error}}<div class="form-error" role="alert">{{.Error}}</div>{{end}}
+  {{if .AWS.Problem}}<div class="form-error" role="alert">{{.AWS.Problem}}</div>{{end}}
+
+  {{$aws := .AWS}}
+  {{if $aws.Status.Connected}}
+  <div class="result" role="status">
+    <h3><span class="tick">&#10003;</span>Connected.{{if not .Spend}} <span class="muted">AWS returned no spend yet.</span>{{end}}</h3>
+    {{with .Spend}}
+    <dl class="figures">
+      <div><dt>AWS services found</dt><dd>{{.Count}}</dd></div>
+      <div><dt>{{day .Latest.Day "DAILY"}}</dt><dd>{{money .Latest.USD}}</dd></div>
+      <div><dt>Last {{len .Days}} days</dt><dd>{{money .Total}}</dd></div>
+    </dl>
+    {{with $.Found}}
+    {{if .Count}}<p class="found"><strong>{{.Count}} spike{{if ne .Count 1}}s{{end}} in the last 30 days</strong>, costing {{money .Extra}} extra. {{if .Running}}{{.Running}} {{if eq .Running 1}}is{{else}}are{{end}} still running.{{else}}None is running now.{{end}} <a class="plain" href="/anomalies">See {{if eq .Count 1}}it{{else}}them{{end}}</a></p>
+    {{else}}<p class="found">No spikes in the last 30 days.</p>{{end}}
+    {{end}}
+    {{end}}
+    <p class="muted">Last checked {{ago $aws.Status.LastSuccess}}{{if .Live.PollInterval}}, then every {{until .Live.PollInterval}}{{end}}.</p>
+    <div class="result-foot">
+      {{if .CanEdit}}<form method="post" action="/admin/setup/cost/verify" hx-boost="false" data-busy="Checking…"><button class="btn" type="submit">Check again</button></form>{{end}}
+      {{if .Live.AnySourceConnected}}<a class="btn btn-solid" href="/setup/done">Finish setup</a>
+      {{else}}<a class="btn btn-solid" href="/setup/deploys">Next: connect deploys</a>{{end}}
+    </div>
+  </div>
+  {{else if and $aws.Status.LastError (or $aws.Saved $aws.Locked)}}
+  <div class="source-state bad" role="alert"><span class="state-dot"></span><span><strong>Not connected.</strong> {{$aws.Status.LastError}}</span></div>
+  {{end}}
+
+  {{if $aws.Locked}}
+  <p class="muted">The AWS connection is set by your config file or environment, so it can't be changed here.</p>
+  {{else if not .CanEdit}}
+  <p class="muted">Ask an administrator to connect your cloud bill.</p>
+  {{else if $aws.Status.Connected}}
+  <details class="more"><summary>Change how costblame signs in to AWS</summary>{{template "aws_form" .}}</details>
+  {{else}}
+  {{template "aws_form" .}}
+  {{end}}
+</div>
+{{end}}
+
+{{define "aws_form"}}
+<form method="post" action="/admin/setup/cost" class="tasks" hx-boost="false" data-busy="Testing connection… (up to 15 seconds)">
+  <section class="task">
+    <span class="step-num">1</span>
+    <div class="task-body">
+      <h3>Choose how costblame signs in</h3>
+      <div class="choices" role="radiogroup" aria-label="How costblame signs in to AWS">
+        <label class="radio"><input type="radio" name="mode" value="keys" {{if .AWS.PreferKeys}}checked{{end}}>
+          <span><strong>With an access key</strong><span class="hint">Works anywhere. You create a read-only key and paste it here.</span></span></label>
+        <label class="radio"><input type="radio" name="mode" value="server" {{if not .AWS.PreferKeys}}checked{{end}}>
+          <span><strong>With this server's own AWS access</strong><span class="hint">If costblame runs in AWS with a role, or has AWS_* variables set.</span></span></label>
+      </div>
+    </div>
+  </section>
+
+  <section class="task when-keys">
+    <span class="step-num">2</span>
+    <div class="task-body">
+      <h3>Create a read-only key in AWS</h3>
+      <p>Open <a class="plain" href="https://console.aws.amazon.com/cloudshell" target="_blank" rel="noopener noreferrer">AWS CloudShell</a>, a terminal in your browser that's already signed in, and paste this. It makes a user that can read costs and nothing else.</p>
+      {{template "code" (dict "ID" "aws-cli" "Text" "aws iam create-user --user-name costblame\naws iam put-user-policy --user-name costblame --policy-name read-costs --policy-document '{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"ce:GetCostAndUsage\",\"Resource\":\"*\"}]}'\naws iam create-access-key --user-name costblame")}}
+      <p class="muted">The last command prints an <code>AccessKeyId</code> and a <code>SecretAccessKey</code>. AWS shows the secret only once, so keep that tab open.</p>
+    </div>
+  </section>
+
+  <section class="task when-keys">
+    <span class="step-num">3</span>
+    <div class="task-body">
+      <h3>Paste the key here</h3>
+      <div class="stack">
+        <label>Access key ID
+          <input type="text" name="access_key_id" autocomplete="off" spellcheck="false" placeholder="{{if .AWS.View.SecretSet.access_key_id}}Saved. Leave blank to keep it{{else}}AKIA…{{end}}"></label>
+        <label>Secret access key
+          <input type="password" name="secret_access_key" autocomplete="new-password" placeholder="{{if .AWS.View.SecretSet.secret_access_key}}Saved. Leave blank to keep it{{end}}"></label>
+        <span class="hint">Stored encrypted on this server.</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="task when-server">
+    <span class="step-num">2</span>
+    <div class="task-body">
+      <h3>Allow it to read costs</h3>
+      <p>Add this policy to the role or user costblame runs as.</p>
+      {{template "code" (dict "ID" "aws-policy" "Text" "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{ \"Effect\": \"Allow\", \"Action\": \"ce:GetCostAndUsage\", \"Resource\": \"*\" }]\n}")}}
+    </div>
+  </section>
+
+  <section class="task">
+    <span class="step-num"><span class="when-keys-inline">4</span><span class="when-server-inline">3</span></span>
+    <div class="task-body">
+      <h3>Test it</h3>
+      <p>Cost Explorer must be turned on for the account. If you've never opened it, visit <a class="plain" href="https://console.aws.amazon.com/cost-management/home#/cost-explorer" target="_blank" rel="noopener noreferrer">Cost Explorer</a> once. AWS needs about 24 hours to prepare this month's data, and a few days more for older months.</p>
+      <details class="more"><summary>Region</summary>
+        <div class="stack">
+          <label>Region
+            <input type="text" name="region" value="{{.AWS.Region}}" list="aws-regions" autocomplete="off" spellcheck="false" required>
+            <datalist id="aws-regions"><option>us-east-1</option><option>us-east-2</option><option>us-west-2</option><option>eu-west-1</option><option>eu-central-1</option><option>ap-south-1</option><option>ap-southeast-1</option></datalist>
+            <span class="hint">us-east-1 suits almost everyone. Costs cover all regions either way.</span>
+          </label>
+        </div>
+      </details>
+      <button type="submit" class="btn btn-solid">Save &amp; test connection</button>
+      <p class="hint">AWS charges about $0.01 per Cost Explorer request, and a check usually makes one. Each spike takes one more, to see what went up inside the service.{{if .Live.PollInterval}} costblame checks every {{until .Live.PollInterval}}, because AWS updates the bill up to three times a day.{{end}}</p>
+    </div>
+  </section>
+</form>
+{{if .AWS.UseKeys}}<form method="post" action="/admin/setup/cost/disconnect" hx-boost="false"><button class="btn-link" type="submit">Remove the stored key</button></form>{{end}}
+{{end}}

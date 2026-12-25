@@ -1,0 +1,64 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Users</h1>
+  <p class="page-subtitle">Administrators manage users and see the audit log. Members can review blame (confirm or dismiss).</p>
+</div>
+{{if .Notice}}<div class="form-ok" role="status">{{.Notice}}</div>{{end}}
+{{if .Error}}<div class="form-error" role="alert">{{.Error}}</div>{{end}}
+
+<section class="card">
+  <table>
+    <thead><tr><th>User</th><th>Role</th><th>Status</th><th>Last login</th><th>Actions</th></tr></thead>
+    <tbody>
+    {{range .Users}}
+      <tr>
+        <td><strong>{{.Username}}</strong>{{if .DisplayName}}<br><span class="muted">{{.DisplayName}}</span>{{end}}{{if .Self}} <span class="role-badge">you</span>{{end}}</td>
+        <td>
+          <form method="post" action="/admin/users/{{.ID}}/role" class="inline" hx-boost="false">
+            <select name="role" aria-label="Role for {{.Username}}">
+              <option value="admin" {{if eq (printf "%s" .Role) "admin"}}selected{{end}}>admin</option>
+              <option value="member" {{if eq (printf "%s" .Role) "member"}}selected{{end}}>member</option>
+            </select>
+            <button class="btn" type="submit">Set</button>
+          </form>
+        </td>
+        <td>{{if .Disabled}}disabled{{else}}active{{end}}</td>
+        <td>{{whenPtr .LastLoginAt}}</td>
+        <td>
+          <form method="post" action="/admin/users/{{.ID}}/status" class="inline" hx-boost="false">
+            <input type="hidden" name="disabled" value="{{if .Disabled}}0{{else}}1{{end}}">
+            <button class="btn" type="submit">{{if .Disabled}}Enable{{else}}Disable{{end}}</button>
+          </form>
+          <form method="post" action="/admin/users/{{.ID}}/password" class="inline" hx-boost="false">
+            <input type="password" name="new_password" placeholder="New password" aria-label="New password for {{.Username}}" autocomplete="new-password" minlength="12" maxlength="128" required>
+            <button class="btn" type="submit">Reset</button>
+          </form>
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>Add a user</h2>
+  <form method="post" action="/admin/users" class="stack narrow" hx-boost="false">
+    <label>Username
+      <input type="text" name="username" value="{{.Username}}" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+    </label>
+    <label><span>Display name <span class="optional">(optional)</span></span>
+      <input type="text" name="display_name" value="{{.Display}}" autocomplete="off">
+    </label>
+    <label>Role
+      <select name="role"><option value="member">member</option><option value="admin">admin</option></select>
+    </label>
+    <label>Password
+      <input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+    </label>
+    <label>Confirm password
+      <input type="password" name="confirm" autocomplete="new-password" minlength="12" maxlength="128" required>
+    </label>
+    <button type="submit" class="btn-primary">Create user</button>
+  </form>
+</section>
+{{end}}

@@ -1,0 +1,44 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <h1>You're all set</h1>
+    <p class="page-subtitle">costblame is watching your cloud bill and your deploys.</p>
+  </div>
+  <a class="btn btn-solid" href="/">Go to Home</a>
+</div>
+
+<div class="wizard-page">
+<div class="tools">
+  <div class="tool">
+    <div class="tool-main"><h3>Cloud bill <span class="pill pill-done">Connected</span></h3>
+    <p class="muted">AWS Cost Explorer, last checked {{ago .Live.Cost.LastSuccess}}{{if .Live.PollInterval}}, then every {{until .Live.PollInterval}}{{end}}</p></div>
+    <a class="btn" href="/setup/cost">Manage</a>
+  </div>
+  {{range .Cards}}{{if .Status.Enabled}}
+  <div class="tool">
+    <div class="tool-main"><h3>{{.Title}} {{if .Status.Connected}}<span class="pill pill-done">Connected</span>{{else}}<span class="pill pill-pending">Waiting for first event</span>{{end}}</h3>
+    <p class="muted">{{if .NeedsDetail}}<strong class="warn-ink">Can't trigger alerts yet:</strong> costblame doesn't know which services these deploys change.{{else if .Status.Connected}}Last event {{ago .Status.LastDelivery}}{{end}}</p></div>
+    <a class="btn{{if .NeedsDetail}} btn-solid{{end}}" href="/setup/deploys/{{.Name}}">{{if .NeedsDetail}}Fix this{{else}}Manage{{end}}</a>
+  </div>
+  {{end}}{{end}}
+  <div class="tool">
+    <div class="tool-main"><h3>Alerts {{if .Live.AlertsOn}}<span class="pill pill-done">On</span>{{else}}<span class="pill pill-neutral">Optional</span>{{end}}</h3>
+    <p class="muted">{{if .Live.AlertsOn}}You are told about spikes, when they end, and if the bill can't be read.{{else}}An email or Slack message when a cost jumps, and when it is back to normal.{{end}}</p></div>
+    <a class="btn" href="/setup/extras">{{if .Live.AlertsOn}}Manage{{else}}Add{{end}}</a>
+  </div>
+  <div class="tool">
+    <div class="tool-main"><h3>AI explanations {{if ne .Live.Narrative "template"}}<span class="pill pill-done">On</span>{{else}}<span class="pill pill-neutral">Optional</span>{{end}}</h3>
+    <p class="muted">A short written explanation for each spike, from Anthropic, OpenAI or a model on your own server.</p></div>
+    <a class="btn" href="/setup/extras?open=ai#ai">{{if ne .Live.Narrative "template"}}Manage{{else}}Add{{end}}</a>
+  </div>
+</div>
+<p class="more-link"><a class="link-quiet" href="/setup/deploys">Connect another deploy tool</a></p>
+
+<h2 class="wizard-title">What happens now</h2>
+<ol class="steps-plain">
+  <li>costblame keeps checking your bill. A service needs about a week of spend before it can be flagged.</li>
+  <li>When one jumps, it appears on Home with the deploys most likely behind it.</li>
+  <li>You confirm the right one or rule it out. The <a class="plain" href="/guide">Guide</a> walks through it.</li>
+</ol>
+</div>
+{{end}}

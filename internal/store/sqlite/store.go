@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -155,6 +156,73 @@ func (s *Store) SaveCostSnapshots(ctx context.Context, snaps []models.CostSnapsh
 	return tx.Commit()
 }
 
+// SaveCostHistory stores the days before the one being checked, so a new
+// connection has a trend to show at once. It can add a spike but never take one
+// away: a row that was already judged a spike keeps its verdict and figures. Other
+// existing rows get the refreshed amounts, since a billing API keeps settling
+// recent days for a while.
+func (s *Store) SaveCostHistory(ctx context.Context, snaps []models.CostSnapshot) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op (sql.ErrTxDone) after a successful Commit
+
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO cost_snapshots
+			(id, collected_at, period_start, period_end, source, service, region,
+			 tags, amount_usd, prev_amount_usd, delta_usd, delta_pct,
+			 is_anomaly, anomaly_score, granularity)
+		VALUES (?,?,?,?,?,?,?,'{}',?,?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET
+			amount_usd      = excluded.amount_usd,
+			prev_amount_usd = excluded.prev_amount_usd,
+			delta_usd       = excluded.delta_usd,
+			delta_pct       = excluded.delta_pct,
+			is_anomaly      = excluded.is_anomaly,
+			anomaly_score   = excluded.anomaly_score
+		WHERE cost_snapshots.is_anomaly = 0`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, snap := range snaps {
+		if _, err := stmt.ExecContext(ctx,
+			snap.ID.String(), snap.CollectedAt, snap.PeriodStart, snap.PeriodEnd,
+			snap.Source, snap.Service, snap.Region,
+			snap.AmountUSD, snap.PrevAmountUSD, snap.DeltaUSD, snap.DeltaPct,
+			boolToInt(snap.IsAnomaly), snap.AnomalyScore, string(snap.Granularity),
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// SpendSince returns every service's spend per billing period starting at or
+// after from, oldest first.
+func (s *Store) SpendSince(ctx context.Context, from time.Time) ([]models.ServiceDay, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT period_start, service, amount_usd, is_anomaly
+		FROM cost_snapshots WHERE period_start >= ?
+		ORDER BY period_start, service`, from.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []models.ServiceDay
+	for rows.Next() {
+		var d models.ServiceDay
+		var spike int
+		if err := rows.Scan(&d.Day, &d.Service, &d.USD, &spike); err != nil {
+			return nil, err
+		}
+		d.Day, d.Spike = d.Day.UTC(), spike == 1
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) UnblamedAnomalies(ctx context.Context) ([]models.CostSnapshot, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT cs.id, cs.collected_at, cs.period_start, cs.period_end,
@@ -172,6 +240,152 @@ func (s *Store) UnblamedAnomalies(ctx context.Context) ([]models.CostSnapshot, e
 	return scanSnapshots(rows)
 }
 
+// Default and maximum page sizes for the list queries.
+const (
+	defaultListLimit = 100
+	maxListLimit     = 500
+)
+
+func clampLimit(n int) int {
+	switch {
+	case n <= 0:
+		return defaultListLimit
+	case n > maxListLimit:
+		return maxListLimit
+	}
+	return n
+}
+
+// placeholders returns "?,?,?" for n values.
+func placeholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+// anomalyStateQuery selects every anomaly with its edge counts and derived
+// state. The CASE mirrors models.StateOf (a test keeps them in agreement), but
+// lives in SQL so filtering by state and paging stay in the database instead
+// of loading every anomaly into memory.
+const anomalyStateQuery = `
+	SELECT id, collected_at, period_start, period_end, source, service, region, tags,
+	       amount_usd, prev_amount_usd, delta_usd, delta_pct, is_anomaly, anomaly_score, granularity,
+	       pending, resolved, confirmed, dismissed, top_score,
+	       CASE WHEN confirmed > 0 THEN 'confirmed'
+	            WHEN closed        THEN 'closed'
+	            WHEN resolved  > 0 THEN 'resolved'
+	            WHEN pending   > 0 THEN 'candidates'
+	            WHEN dismissed > 0 THEN 'dismissed'
+	            ELSE 'unblamed' END AS state
+	FROM (
+		SELECT cs.id, cs.collected_at, cs.period_start, cs.period_end, cs.source, cs.service,
+		       cs.region, cs.tags, cs.amount_usd, cs.prev_amount_usd, cs.delta_usd, cs.delta_pct,
+		       cs.is_anomaly, cs.anomaly_score, cs.granularity,
+		       COALESCE(SUM(be.status = 'pending'), 0)   AS pending,
+		       COALESCE(SUM(be.status = 'resolved'), 0)  AS resolved,
+		       COALESCE(SUM(be.status = 'confirmed'), 0) AS confirmed,
+		       COALESCE(SUM(be.status = 'dismissed'), 0) AS dismissed,
+		       COALESCE(MAX(CASE WHEN be.status <> 'dismissed' THEN be.confidence_score END),
+		                MAX(be.confidence_score), 0) AS top_score,
+		       EXISTS (SELECT 1 FROM spike_closures sc WHERE sc.snapshot_id = cs.id) AS closed
+		FROM cost_snapshots cs
+		LEFT JOIN blame_edges be ON be.cost_snapshot_id = cs.id
+		WHERE cs.is_anomaly = 1
+		GROUP BY cs.id
+	)`
+
+// ListAnomalies returns anomalies with their state and candidate counts,
+// newest first, optionally filtered by state. Unlike UnblamedAnomalies it also
+// returns anomalies that have candidates (most of them), so none vanish once
+// they have been scored.
+func (s *Store) ListAnomalies(ctx context.Context, f models.AnomalyFilter) ([]models.AnomalySummary, error) {
+	q := "SELECT * FROM (" + anomalyStateQuery + ")"
+	var args []any
+	var where []string
+	if len(f.States) > 0 {
+		where = append(where, "state IN ("+placeholders(len(f.States))+")")
+		for _, st := range f.States {
+			args = append(args, string(st))
+		}
+	}
+	if f.Service != "" {
+		where, args = append(where, "service = ?"), append(args, f.Service)
+	}
+	if len(where) > 0 {
+		q += " WHERE " + strings.Join(where, " AND ")
+	}
+	q += " ORDER BY period_start DESC, id LIMIT ? OFFSET ?"
+	args = append(args, clampLimit(f.Limit), max(f.Offset, 0))
+
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []models.AnomalySummary
+	for rows.Next() {
+		var a models.AnomalySummary
+		var id, gran, tagsJSON, state string
+		var isAnomaly int
+		if err := rows.Scan(&id, &a.CollectedAt, &a.PeriodStart, &a.PeriodEnd,
+			&a.Source, &a.Service, &a.Region, &tagsJSON,
+			&a.AmountUSD, &a.PrevAmountUSD, &a.DeltaUSD, &a.DeltaPct,
+			&isAnomaly, &a.AnomalyScore, &gran,
+			&a.Edges.Pending, &a.Edges.Resolved, &a.Edges.Confirmed, &a.Edges.Dismissed, &a.TopScore,
+			&state); err != nil {
+			return nil, err
+		}
+		a.ID, _ = uuid.Parse(id)
+		a.IsAnomaly = isAnomaly == 1
+		a.Granularity = models.Granularity(gran)
+		a.State = models.AnomalyState(state)
+		_ = json.Unmarshal([]byte(tagsJSON), &a.Tags)
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// AnomalyStateCounts returns how many anomalies are in each state, computed in
+// the database so the figures are exact however many there are.
+func (s *Store) AnomalyStateCounts(ctx context.Context) (map[models.AnomalyState]int, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT state, COUNT(*) FROM ("+anomalyStateQuery+") GROUP BY state")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[models.AnomalyState]int{}
+	for rows.Next() {
+		var st string
+		var n int
+		if err := rows.Scan(&st, &n); err != nil {
+			return nil, err
+		}
+		out[models.AnomalyState(st)] = n
+	}
+	return out, rows.Err()
+}
+
+// CostSnapshotByID returns one snapshot, or sql.ErrNoRows.
+func (s *Store) CostSnapshotByID(ctx context.Context, id uuid.UUID) (*models.CostSnapshot, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, collected_at, period_start, period_end,
+		       source, service, region, tags,
+		       amount_usd, prev_amount_usd, delta_usd, delta_pct,
+		       is_anomaly, anomaly_score, granularity
+		FROM cost_snapshots WHERE id = ?`, id.String())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	snaps, err := scanSnapshots(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(snaps) == 0 {
+		return nil, sql.ErrNoRows
+	}
+	return &snaps[0], nil
+}
+
 func (s *Store) UnscoredAnomalies(ctx context.Context) ([]models.CostSnapshot, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, collected_at, period_start, period_end,
@@ -180,6 +394,7 @@ func (s *Store) UnscoredAnomalies(ctx context.Context) ([]models.CostSnapshot, e
 		       is_anomaly, anomaly_score, granularity
 		FROM cost_snapshots
 		WHERE is_anomaly = 1 AND scored_at IS NULL
+		  AND id NOT IN (SELECT snapshot_id FROM spike_closures)
 		ORDER BY period_start DESC`)
 	if err != nil {
 		return nil, err
@@ -199,6 +414,7 @@ func (s *Store) RecentlyScoredAnomalies(ctx context.Context, since time.Time) ([
 		       is_anomaly, anomaly_score, granularity
 		FROM cost_snapshots
 		WHERE is_anomaly = 1 AND scored_at IS NOT NULL AND scored_at >= ?
+		  AND id NOT IN (SELECT snapshot_id FROM spike_closures)
 		ORDER BY period_start DESC`, since.UTC())
 	if err != nil {
 		return nil, err
@@ -303,6 +519,28 @@ func (s *Store) DeploysBetween(ctx context.Context, from, to time.Time) ([]model
 	return scanDeployEvents(rows)
 }
 
+// RecentDeploys returns the newest deploy events, up to limit.
+func (s *Store) RecentDeploys(ctx context.Context, limit int) ([]models.DeployEvent, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, occurred_at, source, repository, branch, commit_sha,
+		       pr_number, pr_title, pr_author, pr_team, pr_labels,
+		       changed_files, inferred_services, environment, status, raw_payload
+		FROM deploy_events
+		ORDER BY occurred_at DESC, id LIMIT ?`, clampLimit(limit))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanDeployEvents(rows)
+}
+
+// DeployCount returns how many deploys have been received.
+func (s *Store) DeployCount(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM deploy_events`).Scan(&n)
+	return n, err
+}
+
 // --- BlameEdge ---
 
 // SaveBlameEdges writes edges in one transaction and is idempotent: an edge is
@@ -322,12 +560,13 @@ func (s *Store) SaveBlameEdges(ctx context.Context, edges []models.BlameEdge) er
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO blame_edges
 			(id, cost_snapshot_id, deploy_event_id, confidence_score,
-			 confidence_factors, narrative, status, created_at)
-		VALUES (?,?,?,?,?,?,?,?)
+			 confidence_factors, narrative, narrative_by, status, created_at)
+		VALUES (?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(cost_snapshot_id, deploy_event_id) DO UPDATE SET
 			confidence_score   = excluded.confidence_score,
 			confidence_factors = excluded.confidence_factors,
 			narrative          = CASE WHEN excluded.narrative != '' THEN excluded.narrative ELSE blame_edges.narrative END,
+			narrative_by       = CASE WHEN excluded.narrative != '' THEN excluded.narrative_by ELSE blame_edges.narrative_by END,
 			status             = excluded.status
 		WHERE blame_edges.status = 'pending'`)
 	if err != nil {
@@ -342,7 +581,7 @@ func (s *Store) SaveBlameEdges(ctx context.Context, edges []models.BlameEdge) er
 		}
 		_, err = stmt.ExecContext(ctx,
 			e.ID.String(), e.CostSnapshotID.String(), e.DeployEventID.String(),
-			e.ConfidenceScore, string(factors), e.Narrative, string(e.Status), e.CreatedAt.UTC(),
+			e.ConfidenceScore, string(factors), e.Narrative, e.NarrativeBy, string(e.Status), e.CreatedAt.UTC(),
 		)
 		if err != nil {
 			return err
@@ -430,6 +669,49 @@ func (s *Store) RecentBlameEdges(ctx context.Context, limit int) ([]models.Blame
 	return scanBlameEdgesWithJoins(rows)
 }
 
+// ListBlameEdges returns edges newest first, optionally filtered by status. It
+// is what the UI and API use so that pending (medium-confidence) edges, the
+// common case, are reachable; RecentBlameEdges keeps its resolved/confirmed
+// meaning for the report command and the TUI.
+func (s *Store) ListBlameEdges(ctx context.Context, f models.BlameEdgeFilter) ([]models.BlameEdge, error) {
+	q := blameEdgeSelectJoined
+	var args []any
+	if len(f.Statuses) > 0 {
+		q += " WHERE be.status IN (" + placeholders(len(f.Statuses)) + ")"
+		for _, st := range f.Statuses {
+			args = append(args, string(st))
+		}
+	}
+	q += " ORDER BY be.created_at DESC, be.confidence_score DESC, be.id LIMIT ? OFFSET ?"
+	args = append(args, clampLimit(f.Limit), max(f.Offset, 0))
+
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanBlameEdgesWithJoins(rows)
+}
+
+// BlameStatusCounts returns the number of edges in each status.
+func (s *Store) BlameStatusCounts(ctx context.Context) (map[models.BlameStatus]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM blame_edges GROUP BY status`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[models.BlameStatus]int{}
+	for rows.Next() {
+		var st string
+		var n int
+		if err := rows.Scan(&st, &n); err != nil {
+			return nil, err
+		}
+		out[models.BlameStatus(st)] = n
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) ConfirmedBlameCount(ctx context.Context, author, service string) (int, error) {
 	var count int
 	err := s.db.QueryRowContext(ctx, `
@@ -489,13 +771,26 @@ func scanDeployEvents(rows *sql.Rows) ([]models.DeployEvent, error) {
 	return events, rows.Err()
 }
 
+// SetNarrative replaces an edge's explanation, whatever its status.
+func (s *Store) SetNarrative(ctx context.Context, id uuid.UUID, n models.Narrative) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE blame_edges SET narrative = ?, narrative_by = ? WHERE id = ?`, n.Text, n.By, id.String())
+	if err != nil {
+		return err
+	}
+	if c, err := res.RowsAffected(); err == nil && c == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
 // blameEdgeSelectJoined selects a blame edge alongside its cost snapshot and
 // deploy event rows, so callers get the denormalized BlameEdge.CostSnapshot /
 // BlameEdge.DeployEvent fields populated on read (see models.BlameEdge).
 // Callers append a WHERE/ORDER/LIMIT clause.
 const blameEdgeSelectJoined = `
 	SELECT be.id, be.cost_snapshot_id, be.deploy_event_id, be.confidence_score,
-	       be.confidence_factors, be.narrative, be.status, be.created_at,
+	       be.confidence_factors, be.narrative, be.narrative_by, be.status, be.created_at,
+	       be.reviewed_by, be.reviewed_at,
 	       cs.collected_at, cs.period_start, cs.period_end, cs.source, cs.service,
 	       cs.region, cs.tags, cs.amount_usd, cs.prev_amount_usd, cs.delta_usd,
 	       cs.delta_pct, cs.is_anomaly, cs.anomaly_score, cs.granularity,
@@ -511,6 +806,7 @@ func scanBlameEdgesWithJoins(rows *sql.Rows) ([]models.BlameEdge, error) {
 	for rows.Next() {
 		var e models.BlameEdge
 		var id, snapshotID, deployID, factorsJSON, status string
+		var reviewedAt sql.NullTime
 
 		var snap models.CostSnapshot
 		var snapGran, snapTagsJSON string
@@ -522,7 +818,8 @@ func scanBlameEdgesWithJoins(rows *sql.Rows) ([]models.BlameEdge, error) {
 
 		if err := rows.Scan(
 			&id, &snapshotID, &deployID, &e.ConfidenceScore,
-			&factorsJSON, &e.Narrative, &status, &e.CreatedAt,
+			&factorsJSON, &e.Narrative, &e.NarrativeBy, &status, &e.CreatedAt,
+			&e.ReviewedBy, &reviewedAt,
 			&snap.CollectedAt, &snap.PeriodStart, &snap.PeriodEnd, &snap.Source, &snap.Service,
 			&snap.Region, &snapTagsJSON, &snap.AmountUSD, &snap.PrevAmountUSD, &snap.DeltaUSD,
 			&snap.DeltaPct, &snapIsAnomaly, &snap.AnomalyScore, &snapGran,
@@ -537,6 +834,10 @@ func scanBlameEdgesWithJoins(rows *sql.Rows) ([]models.BlameEdge, error) {
 		e.CostSnapshotID, _ = uuid.Parse(snapshotID)
 		e.DeployEventID, _ = uuid.Parse(deployID)
 		e.Status = models.BlameStatus(status)
+		if reviewedAt.Valid {
+			t := reviewedAt.Time
+			e.ReviewedAt = &t
+		}
 		_ = json.Unmarshal([]byte(factorsJSON), &e.ConfidenceFactors)
 
 		snap.ID = e.CostSnapshotID

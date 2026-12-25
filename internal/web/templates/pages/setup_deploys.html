@@ -1,0 +1,30 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Set up costblame</h1>
+  <p class="page-subtitle">Connect your cloud bill and where you deploy, then choose how to be alerted.</p>
+</div>
+{{template "setup_stepper" .}}
+
+<div class="wizard-page">
+  <h2 class="wizard-title">Connect where you deploy</h2>
+  <p class="wizard-lead">When a cost jumps, costblame looks for what shipped just before it. Pick the tool that ships your code. One is enough, and you can add more later.</p>
+  {{if .Notice}}<div class="form-ok" role="status">{{.Notice}}</div>{{end}}
+
+  <div class="tools">
+  {{range .Cards}}
+    <div class="tool" id="src-{{.Name}}">
+      <div class="tool-main">
+        <h3>{{.Title}}
+          {{if .Status.Connected}}<span class="pill pill-done">Connected</span>
+          {{else if .Status.Enabled}}<span class="pill pill-pending">Waiting for first event</span>{{end}}</h3>
+        <p class="muted">{{.Blurb}}{{if and .Status.Connected .NeedsDetail}} <strong class="warn-ink">One more step before it can alert.</strong>{{end}}</p>
+      </div>
+      {{if or .Status.Enabled .Locked}}<a class="btn{{if not .Status.Connected}} btn-solid{{end}}" href="/setup/deploys/{{.Name}}">{{if or .Status.Connected .Locked}}Manage{{else}}Continue{{end}}</a>
+      {{else if $.CanEdit}}<form method="post" action="/admin/setup/deploys/{{.Name}}/connect" hx-boost="false"><button type="submit" class="btn">Connect</button></form>{{end}}
+    </div>
+  {{end}}
+  </div>
+  {{if not .CanEdit}}<p class="muted">Ask an administrator to connect or change these.</p>{{end}}
+  {{template "deploys_foot" .}}
+</div>
+{{end}}

@@ -1,0 +1,4 @@
+{{/* A copyable block. ID must be unique on the page. */}}
+{{define "code"}}<div class="code"><pre id="{{.ID}}">{{.Text}}</pre><button type="button" class="btn" data-copy="#{{.ID}}">Copy</button></div>{{end}}
+
+{{define "copyrow"}}<span class="copyrow"><input readonly id="{{.ID}}" value="{{.Text}}" aria-label="{{.Label}}"><button type="button" class="btn" data-copy="#{{.ID}}">Copy</button></span>{{end}}

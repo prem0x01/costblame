@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · costblame</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/static/fonts/mona-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/head.js"></script>
+  <script src="/static/field.js" defer></script>
+  <script src="/static/auth.js" defer></script>
+</head>
+<body class="auth-body">
+  <canvas class="live-field auth-field" data-live="spikes" aria-hidden="true"></canvas>
+  <p class="auth-line">Every spike starts<br>with a commit.</p>
+  <main class="auth-main">
+    <div class="auth-card">
+      <div class="brand">{{template "logo" 28}}costblame</div>
+      {{template "content" .}}
+    </div>
+  </main>
+</body>
+</html>

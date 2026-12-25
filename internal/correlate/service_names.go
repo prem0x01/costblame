@@ -76,6 +76,11 @@ func CanonicalService(name string) string {
 	if canonical, ok := serviceAliases[key]; ok {
 		return canonical
 	}
+	// Models in Bedrock are billed one service each, such as
+	// "Claude Sonnet 4.5 (Amazon Bedrock Edition)".
+	if strings.HasSuffix(key, "amazonbedrockedition") {
+		return "amazonbedrock"
+	}
 	return key
 }
 

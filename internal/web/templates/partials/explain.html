@@ -1,0 +1,15 @@
+{{define "explain.html"}}{{$text := .Narrative.Text}}
+<div class="explain{{if $text}} has-text{{end}}" id="explain"{{if .OOB}} hx-swap-oob="true"{{end}} aria-live="polite">
+  {{if .About}}
+  {{if $text}}<p class="explain-text">{{$text}}</p>{{end}}
+  {{if .Error}}<p class="explain-error" role="alert">{{.Error}}</p>{{end}}
+  {{if or .By .AI (and .Offer (not .Single))}}
+  <div class="explain-foot">
+    {{if .By}}<span>Written by AI ({{.By}}). The numbers and the score on this page don't come from it.</span>{{end}}
+    {{if .AI}}<button type="button" class="{{if $text}}btn-link{{else}}btn{{end}}" hx-post="{{link .Path}}" hx-vals='{"view":"{{if .Single}}single{{else}}spike{{end}}"}' hx-target="#explain" hx-swap="outerHTML" hx-disabled-elt="this"><span class="when-idle">{{if .By}}Write it again{{else}}Explain with AI{{end}}</span><span class="when-busy">Writing&hellip;</span></button>
+    {{else if and .Offer (not .By)}}<span>Want this in plain words? <a class="plain" href="/setup/extras?open=ai#ai">Turn on AI explanations</a>. It's optional.</span>{{end}}
+  </div>
+  {{end}}
+  {{end}}
+</div>
+{{end}}

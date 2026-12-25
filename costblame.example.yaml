@@ -16,6 +16,7 @@
 server:
   host: 0.0.0.0
   port: 8080
+  # public_url: https://costblame.example.com   # for links in alerts
   # Protects the web UI and /api (webhooks verify their own signatures).
   # Use it as a bearer token, or as the password in HTTP Basic auth (any
   # username). Leave empty and `serve` generates a temporary one on every start
@@ -34,7 +35,7 @@ database:
 # ──────────────────────────────────────────────
 cost:
   provider: aws           # built-in: aws — implement collect.CostSource to add more
-  poll_interval: 15m
+  poll_interval: 6h       # each check is a billed request (~$0.01); AWS updates the data up to 3x a day
   lookback_days: 30       # baseline window (days) for anomaly detection
   anomaly_min_delta_pct: 20.0   # ignore spikes smaller than this
   # Detection uses the median and MAD of the baseline, not mean and stddev, so past
@@ -47,7 +48,12 @@ cost:
   # Settings for the AWS Cost Explorer adapter (only read when provider: aws).
   aws:
     region: us-east-1     # Cost Explorer is a global API served from us-east-1
-    granularity: DAILY    # DAILY or HOURLY
+    # Charge types (Cost Explorer RECORD_TYPE) left out of every figure, because no
+    # deploy causes them. These are the defaults; use [] to count everything.
+    # exclude_charge_types: [Tax, Support, Credit, Refund, Upfront, RIFee, "Recurring reservation fee", SavingsPlanUpfrontFee]
+    # Ask what went up inside a service that spiked: about one extra Cost Explorer
+    # request ($0.01) per spike.
+    # spike_details: true
     # Optional: attribute each anomaly to the team/env whose spend rose, so the
     # tag_match score factor can be used (otherwise it is skipped). Needs the tags
     # activated as cost allocation tags in the Billing console. Costs one extra
@@ -110,7 +116,27 @@ notify:
   slack:
     bot_token: ""         # xoxb-... — leave empty to disable
     channel: "C0EXAMPLE"  # channel ID, not name
+    signing_secret: ""    # adds Confirm / Dismiss buttons; point Slack's Request URL at /webhooks/slack
     min_confidence: 0.65
+
+  # Email through any SMTP server.
+  email:
+    host: ""              # e.g. smtp.gmail.com — leave empty to disable
+    port: 587
+    security: auto        # auto (TLS on 465, STARTTLS otherwise), tls, starttls or none
+    username: ""          # leave empty if the server needs no sign-in
+    password: ""
+    from: ""              # e.g. costblame@example.com
+    to: []                # e.g. [team@example.com]
+
+  # What to alert on, besides "this deploy probably caused it". Set these here and
+  # the setup page can no longer change them.
+  # rules:
+  #   unexplained: true   # spikes no deploy explains...
+  #   min_extra_usd: 25   # ...costing at least this much more than a usual day
+  #   spike_over: true    # an alerted spike has ended
+  #   check_failed: true  # the bill can't be read
+  #   weekly: false       # a summary of each week, sent on Tuesday
 
   # Generic outbound webhook — plug in any chat, incident, or automation tool.
   webhook:

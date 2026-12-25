@@ -23,6 +23,13 @@ type Store interface {
 	// SaveCostSnapshots bulk-upserts cost snapshots (see SaveCostSnapshot).
 	SaveCostSnapshots(ctx context.Context, ss []models.CostSnapshot) error
 
+	// SaveCostHistory stores the days before the one being checked. It never
+	// flags anything, and never changes a snapshot already flagged as a spike.
+	SaveCostHistory(ctx context.Context, ss []models.CostSnapshot) error
+
+	// SpendSince returns every service's spend per period from the given time on.
+	SpendSince(ctx context.Context, from time.Time) ([]models.ServiceDay, error)
+
 	// UnblamedAnomalies returns anomalous cost snapshots that have no BlameEdge yet.
 	UnblamedAnomalies(ctx context.Context) ([]models.CostSnapshot, error)
 
@@ -46,6 +53,12 @@ type Store interface {
 
 	// DeploysBetween returns deploy events whose OccurredAt falls in [from, to].
 	DeploysBetween(ctx context.Context, from, to time.Time) ([]models.DeployEvent, error)
+
+	// RecentDeploys returns the newest deploy events, up to limit.
+	RecentDeploys(ctx context.Context, limit int) ([]models.DeployEvent, error)
+
+	// DeployCount returns how many deploys have been received.
+	DeployCount(ctx context.Context) (int, error)
 
 	// --- BlameEdge ---
 
@@ -75,6 +88,23 @@ type Store interface {
 
 	// BlameEdgesBySnapshot returns all edges for a cost snapshot, sorted by ConfidenceScore desc.
 	BlameEdgesBySnapshot(ctx context.Context, snapshotID uuid.UUID) ([]models.BlameEdge, error)
+
+	// ListBlameEdges returns edges newest first, optionally filtered by status
+	// and paged. Unlike RecentBlameEdges it can include pending edges.
+	ListBlameEdges(ctx context.Context, f models.BlameEdgeFilter) ([]models.BlameEdge, error)
+
+	// BlameStatusCounts returns the number of edges in each status.
+	BlameStatusCounts(ctx context.Context) (map[models.BlameStatus]int, error)
+
+	// ListAnomalies returns anomalies with their state and candidate counts,
+	// optionally filtered by state and paged.
+	ListAnomalies(ctx context.Context, f models.AnomalyFilter) ([]models.AnomalySummary, error)
+
+	// AnomalyStateCounts returns the number of anomalies in each state.
+	AnomalyStateCounts(ctx context.Context) (map[models.AnomalyState]int, error)
+
+	// CostSnapshotByID returns one snapshot, or sql.ErrNoRows.
+	CostSnapshotByID(ctx context.Context, id uuid.UUID) (*models.CostSnapshot, error)
 
 	// RecentBlameEdges returns the most recent resolved blame edges, up to limit.
 	RecentBlameEdges(ctx context.Context, limit int) ([]models.BlameEdge, error)

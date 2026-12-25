@@ -87,10 +87,9 @@ func (p *Poller) poll(ctx context.Context) {
 
 			// Enrich inline for the poller — latency is less critical.
 			e := newEnricher(p.token, nil)
-			enriched, err := e.Enrich(ctx, event, prHint(run))
+			enriched, err := e.Enrich(ctx, event)
 			if err != nil {
 				slog.Warn("github poller: enrichment failed", "err", err)
-				enriched = &event
 			}
 			select {
 			case p.events <- *enriched:

@@ -1,0 +1,60 @@
+{{define "content"}}
+{{$s := .Service}}{{$short := shortService .Name}}
+<div class="stage">
+  <div class="crumbs"><a href="{{link "/services"}}">Services</a><span>/</span><span>{{$short}}</span></div>
+  <div class="page-head">
+    <div>
+      <h1 class="display">{{$short}}</h1>
+      <p class="page-subtitle lead">{{if ne $short .Name}}{{.Name}}. {{end}}{{if $s.HasPrev}}{{if $s.Rising}}The last 7 days cost <strong class="up">{{money $s.Change}} more</strong> than the 7 before.{{else if $s.Falling}}The last 7 days cost <strong>{{signedMoney $s.Change}}</strong> against the 7 before.{{else}}The last 7 days cost about the same as the 7 before.{{end}}{{end}}</p>
+    </div>
+    <dl class="figures inline">
+      <div><dt>Normal day</dt><dd>{{money $s.Normal}}</dd></div>
+      <div><dt>Last {{len $s.Daily}} days</dt><dd>{{money $s.Month}}</dd></div>
+      {{if .Spikes}}<div><dt>Extra from spikes</dt><dd class="up">{{money .Tally.Extra}}<span class="sub">{{if .Tally.Running}}{{money .Tally.PerDay}} a day right now{{else}}none running now{{end}}</span></dd></div>{{end}}
+    </dl>
+  </div>
+  {{serviceChart . (link "")}}
+</div>
+
+<section class="section">
+  <h2>Its spikes</h2>
+  {{if .Spikes}}
+  <div class="table-wrap">
+  <table class="rows-stack">
+    <thead><tr><th>Day</th><th class="right">Extra spend</th><th>Since then</th><th>Cause</th><th>Status</th></tr></thead>
+    <tbody>
+    {{range .Spikes}}
+    <tr class="row-link">
+      <td><a class="cell-title" href="{{link "/anomalies"}}/{{.Spike.ID}}">{{day .Spike.PeriodStart .Spike.Granularity}}</a></td>
+      <td class="right num"><strong class="up">{{signedMoney .Spike.DeltaUSD}}</strong><span class="cell-sub">{{money .Spike.PrevAmountUSD}} to {{money .Spike.AmountUSD}}</span></td>
+      <td>{{template "course" .Course}}</td>
+      <td class="full later">{{if .Cause}}<span class="cell-title">{{.Cause}}</span>{{if .Note}}<span class="cell-sub">{{.Note}}</span>{{end}}{{else}}<span class="muted">Not known</span>{{end}}</td>
+      <td>{{template "state_badge.html" .Spike.State}}</td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{else}}<p class="muted">None so far. It has cost about what it normally does.</p>{{end}}
+</section>
+
+<section class="section">
+  <h2>Deploys that touched it</h2>
+  {{if .Deploys}}
+  <div class="table-wrap">
+  <table class="rows-stack">
+    <thead><tr><th>Deploy</th><th>When</th><th aria-label="Change"></th></tr></thead>
+    <tbody>
+    {{range .Deploys}}
+    <tr>
+      <td class="full"><span class="cell-title wide" title="{{deployTitle .}}">{{deployTitle .}}</span><span class="cell-sub wide">{{if .PRAuthor}}@{{.PRAuthor}}, {{end}}{{deployRef .}} in {{.Repository}}</span></td>
+      <td class="muted nowrap" title="{{when .OccurredAt}}">{{ago .OccurredAt}}</td>
+      <td class="link-cell nowrap">{{template "change_link" .}}</td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{else}}<p class="muted">{{if .Status.HasDeploySource}}None of your recent deploys changed anything costblame ties to {{$short}}.{{else}}Deploys show up here once <a class="plain" href="/setup/deploys">they are connected</a>.{{end}}</p>{{end}}
+</section>
+{{end}}

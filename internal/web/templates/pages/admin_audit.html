@@ -1,0 +1,23 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Audit log</h1>
+  <p class="page-subtitle">{{.Total}} event{{if ne .Total 1}}s{{end}}, newest first. Secrets are never recorded.</p>
+</div>
+<section class="card">
+  <table>
+    <thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Target</th><th>Detail</th><th>IP</th></tr></thead>
+    <tbody>
+    {{range .Events}}
+      <tr><td>{{when .At}}</td><td>{{.ActorName}}</td><td>{{.Action}}</td><td>{{.Target}}</td><td>{{.Detail}}</td><td>{{.IP}}</td></tr>
+    {{else}}
+      <tr><td colspan="6" class="muted">No events yet.</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  <div class="pager">
+    {{if .HasPrev}}<a class="btn" href="/admin/audit?page={{.PrevPage}}">Newer</a>{{end}}
+    <span class="muted">Page {{.Page}} of {{.Pages}}</span>
+    {{if .HasNext}}<a class="btn" href="/admin/audit?page={{.NextPage}}">Older</a>{{end}}
+  </div>
+</section>
+{{end}}

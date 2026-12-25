@@ -17,7 +17,8 @@ import (
 // SQL behind idempotent saves, the alert outbox and re-scoring, not a fake that
 // merely agrees with the engine.
 
-var spike = time.Date(2026, 7, 8, 0, 0, 0, 0, time.UTC)
+// It is recent, because nobody is messaged about old spikes.
+var spike = time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)
 
 // hookStore wraps the real store with failure injection and call counters.
 type hookStore struct {
@@ -62,8 +63,8 @@ func (h *hookStore) SaveBlameEdges(ctx context.Context, edges []models.BlameEdge
 
 type fakeGenerator struct{ narrative string }
 
-func (g *fakeGenerator) Generate(ctx context.Context, edge models.BlameEdge) (string, error) {
-	return g.narrative, nil
+func (g *fakeGenerator) Write(ctx context.Context, edge models.BlameEdge) models.Narrative {
+	return models.Narrative{Text: g.narrative, By: "fake"}
 }
 
 // fakeNotifier records deliveries; while fail is set it rejects every send.
@@ -546,6 +547,24 @@ func TestStaleUndeliveredAlertsAreNotSent(t *testing.T) {
 
 	if len(env.notifier.sent) != 0 {
 		t.Errorf("a stale alert was delivered (%d sent)", len(env.notifier.sent))
+	}
+}
+
+// Connecting a bill turns up spikes from weeks ago. Their suspects are worth
+// showing, but not worth a message.
+func TestOldSpikesAreScoredButNotAnnounced(t *testing.T) {
+	env := newEnv(t, 0.2)
+	at := spike.AddDate(0, 0, -10)
+	anomaly := anomalyAt(at)
+	env.seedAnomaly(anomaly)
+	env.seedDeploy(deployAt(at.Add(-time.Hour), "AWSLambda"))
+	env.cycle()
+	env.cycle()
+	if got := env.edges(anomaly); len(got) != 1 || got[0].Status != models.BlameStatusResolved {
+		t.Errorf("edges = %+v, want one strong suspect", got)
+	}
+	if len(env.notifier.sent) != 0 || len(env.outbox()) != 0 {
+		t.Errorf("%d alerts sent, %d waiting", len(env.notifier.sent), len(env.outbox()))
 	}
 }
 

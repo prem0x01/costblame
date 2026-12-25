@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -33,6 +34,12 @@ const (
 	DeployStatusFailure    DeployStatus = "failure"
 	DeployStatusRolledBack DeployStatus = "rolled_back"
 )
+
+// Narrative is an explanation and who wrote it.
+type Narrative struct {
+	Text string
+	By   string // AI provider; empty for costblame's own fixed wording
+}
 
 // BlameStatus tracks the lifecycle of a blame edge from creation to resolution.
 type BlameStatus string
@@ -104,6 +111,19 @@ type CostSnapshot struct {
 	IsAnomaly     bool              `db:"is_anomaly"     json:"is_anomaly"`
 	AnomalyScore  float64           `db:"anomaly_score"  json:"anomaly_score"` // robust z-score vs 30d median
 	Granularity   Granularity       `db:"granularity"    json:"granularity"`
+
+	// Parts is what rose inside the service. It is kept apart from the rest and
+	// only filled in where it is used.
+	Parts []CostPart `db:"-" json:"breakdown,omitempty"`
+}
+
+// ServiceDay is one service's spend in one billing period, the unit the spend
+// charts are drawn from.
+type ServiceDay struct {
+	Day     time.Time
+	Service string
+	USD     float64
+	Spike   bool // the period was flagged as an anomaly
 }
 
 // DeployEvent is a deployment that occurred, ingested from a CI/CD system.
@@ -149,11 +169,153 @@ type BlameEdge struct {
 	ConfidenceScore   float64            `db:"confidence_score"    json:"confidence_score"`
 	ConfidenceFactors []ConfidenceFactor `db:"confidence_factors"  json:"confidence_factors"`
 	Narrative         string             `db:"narrative"           json:"narrative"`
+	NarrativeBy       string             `db:"narrative_by"        json:"narrative_by,omitempty"` // AI provider that wrote it; empty for fixed wording
 	Status            BlameStatus        `db:"status"              json:"status"`
 	CreatedAt         time.Time          `db:"created_at"          json:"created_at"`
+	// ReviewedBy names who confirmed or dismissed the edge (a username, or
+	// "api-token" for scripts), and ReviewedAt when. Empty for unreviewed edges.
+	ReviewedBy string     `db:"reviewed_by" json:"reviewed_by,omitempty"`
+	ReviewedAt *time.Time `db:"reviewed_at" json:"reviewed_at,omitempty"`
 	// Denormalized joins — populated by store on read, not persisted in columns.
 	CostSnapshot *CostSnapshot `db:"-" json:"cost_snapshot,omitempty"`
 	DeployEvent  *DeployEvent  `db:"-" json:"deploy_event,omitempty"`
+}
+
+// AllBlameStatuses lists every status a blame edge can have.
+var AllBlameStatuses = []BlameStatus{BlameStatusPending, BlameStatusResolved, BlameStatusConfirmed, BlameStatusDismissed}
+
+// ActiveBlameStatuses are the statuses that still deserve a person's attention:
+// everything except dismissed.
+var ActiveBlameStatuses = []BlameStatus{BlameStatusPending, BlameStatusResolved, BlameStatusConfirmed}
+
+// ParseBlameStatuses reads a comma-separated list of statuses, "all" for every
+// status, or "active" for everything except dismissed. It rejects unknown names
+// rather than silently ignoring them.
+func ParseBlameStatuses(csv string) ([]BlameStatus, error) {
+	switch strings.ToLower(strings.TrimSpace(csv)) {
+	case "all":
+		return append([]BlameStatus(nil), AllBlameStatuses...), nil
+	case "active":
+		return append([]BlameStatus(nil), ActiveBlameStatuses...), nil
+	}
+	var out []BlameStatus
+	for _, part := range strings.Split(csv, ",") {
+		part = strings.ToLower(strings.TrimSpace(part))
+		if part == "" {
+			continue
+		}
+		ok := false
+		for _, st := range AllBlameStatuses {
+			if string(st) == part {
+				out = append(out, st)
+				ok = true
+			}
+		}
+		if !ok {
+			return nil, fmt.Errorf("unknown status %q (want one of pending, resolved, confirmed, dismissed, active, or all)", part)
+		}
+	}
+	return out, nil
+}
+
+// AnomalyState says where a cost anomaly stands, summarising its candidate
+// blame edges. An anomaly with only low-confidence candidates is "candidates",
+// not invisible: that is the common case and it needs a human to look.
+type AnomalyState string
+
+const (
+	AnomalyStateUnblamed   AnomalyState = "unblamed"   // no candidate deploy was found
+	AnomalyStateCandidates AnomalyState = "candidates" // candidates stored, none alerted or confirmed yet
+	AnomalyStateResolved   AnomalyState = "resolved"   // an alert was sent for the top candidate
+	AnomalyStateConfirmed  AnomalyState = "confirmed"  // a person confirmed a candidate
+	AnomalyStateDismissed  AnomalyState = "dismissed"  // every candidate was dismissed
+	AnomalyStateClosed     AnomalyState = "closed"     // a person closed it with a reason other than a deploy
+)
+
+// AllAnomalyStates lists every anomaly state, in the order a reader triages them.
+var AllAnomalyStates = []AnomalyState{
+	AnomalyStateCandidates, AnomalyStateResolved, AnomalyStateUnblamed, AnomalyStateConfirmed, AnomalyStateDismissed, AnomalyStateClosed,
+}
+
+// ParseAnomalyStates reads a comma-separated list of anomaly states, or "all".
+func ParseAnomalyStates(csv string) ([]AnomalyState, error) {
+	if strings.EqualFold(strings.TrimSpace(csv), "all") {
+		return append([]AnomalyState(nil), AllAnomalyStates...), nil
+	}
+	var out []AnomalyState
+	for _, part := range strings.Split(csv, ",") {
+		part = strings.ToLower(strings.TrimSpace(part))
+		if part == "" {
+			continue
+		}
+		ok := false
+		for _, st := range AllAnomalyStates {
+			if string(st) == part {
+				out = append(out, st)
+				ok = true
+			}
+		}
+		if !ok {
+			return nil, fmt.Errorf("unknown state %q (want one of candidates, resolved, unblamed, confirmed, dismissed, closed, or all)", part)
+		}
+	}
+	return out, nil
+}
+
+// EdgeCounts is the number of an anomaly's candidate edges in each status.
+type EdgeCounts struct {
+	Pending   int `json:"pending"`
+	Resolved  int `json:"resolved"`
+	Confirmed int `json:"confirmed"`
+	Dismissed int `json:"dismissed"`
+}
+
+// Total is the number of candidate edges.
+func (c EdgeCounts) Total() int { return c.Pending + c.Resolved + c.Confirmed + c.Dismissed }
+
+// StateOf derives an anomaly's state from its edge counts and whether a person
+// closed it: a confirmed edge outranks that, which outranks an alerted edge,
+// which outranks unreviewed candidates, which outrank an anomaly whose every
+// candidate was dismissed.
+func StateOf(c EdgeCounts, closed bool) AnomalyState {
+	switch {
+	case c.Confirmed > 0:
+		return AnomalyStateConfirmed
+	case closed:
+		return AnomalyStateClosed
+	case c.Resolved > 0:
+		return AnomalyStateResolved
+	case c.Pending > 0:
+		return AnomalyStateCandidates
+	case c.Dismissed > 0:
+		return AnomalyStateDismissed
+	}
+	return AnomalyStateUnblamed
+}
+
+// AnomalySummary is a cost anomaly with where it stands. CostSnapshot is
+// embedded so its fields stay at the top level of the JSON, as they were when
+// the API returned bare snapshots.
+type AnomalySummary struct {
+	CostSnapshot
+	State    AnomalyState `json:"state"`
+	Edges    EdgeCounts   `json:"edge_counts"`
+	TopScore float64      `json:"top_score"` // best candidate not ruled out (or best overall if all were), 0 when there is none
+}
+
+// BlameEdgeFilter selects blame edges. Empty Statuses means all statuses.
+type BlameEdgeFilter struct {
+	Statuses []BlameStatus
+	Limit    int // 0 = the store's default
+	Offset   int
+}
+
+// AnomalyFilter selects anomalies. Empty States means all states.
+type AnomalyFilter struct {
+	States  []AnomalyState
+	Service string // exact name; empty means every service
+	Limit   int    // 0 = the store's default
+	Offset  int
 }
 
 // BlameGraph is the complete causal chain for a single cost anomaly.

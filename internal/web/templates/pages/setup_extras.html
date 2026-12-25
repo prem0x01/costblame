@@ -1,0 +1,177 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Alerts &amp; AI</h1>
+  <p class="page-subtitle">All optional. Without alerts, everything still shows up on Home.</p>
+</div>
+{{if not .Live.Complete}}{{template "setup_stepper" .}}{{end}}
+
+<section class="step-card">
+  {{if .Notice}}<div class="form-ok" role="status">{{.Notice}}</div>{{end}}
+  {{if .TestOK}}<div class="form-ok" role="status">{{.TestOK}}</div>{{end}}
+  {{if .Error}}<div class="form-error" role="alert">{{.Error}}</div>{{end}}
+
+  <details class="source" {{if or (eq .Open "email") (and (not .Open) (or .Email.Configured (not .Live.AlertsOn)))}}open{{end}}>
+    <summary><span class="source-title">Email alerts</span>
+      {{if .Email.Configured}}<span class="pill pill-done">On</span>{{else}}<span class="pill pill-neutral">Off</span>{{end}}</summary>
+    <p class="muted">Works with any mail server: Gmail, Microsoft 365, Amazon SES, or your own.</p>
+    {{if .Email.Problem}}<p class="warn-ink">Email alerts are off: {{.Email.Problem}}</p>{{end}}
+    {{if .Email.Locked}}<p class="muted">Set by your config file or environment.</p>
+    {{else if .CanEdit}}
+    <details class="more"><summary>What do I enter for my provider?</summary>
+      <dl class="terms wide">
+        <dt>Gmail</dt><dd><code>smtp.gmail.com</code>, port 587, your full address, and an <strong>app password</strong>. Your normal password won't work. App passwords need 2-Step Verification.</dd>
+        <dt>Microsoft 365</dt><dd><code>smtp.office365.com</code>, port 587, and your full address. An administrator may have to allow <strong>Authenticated SMTP</strong> for the mailbox. Microsoft is turning off password sign-in for SMTP by default from January 2027, so another mail service is the safer choice.</dd>
+        <dt>Amazon SES</dt><dd><code>email-smtp.us-east-1.amazonaws.com</code> (use your region), port 587, and the <strong>SMTP credentials</strong> from the SES console. These are not your AWS access keys. Verify the sender first; a new SES account can only write to verified addresses until AWS lifts its sandbox.</dd>
+      </dl>
+    </details>
+    <form method="post" action="/admin/setup/email" class="stack narrow" hx-boost="false" data-busy="Sending test email… (up to 20 seconds)">
+      <div class="host-port">
+        <label>Mail server
+          <input type="text" name="host" value="{{.Email.Host}}" placeholder="smtp.gmail.com" autocomplete="off" spellcheck="false" required>
+        </label>
+        <label>Port
+          <input type="text" name="port" value="{{.Email.Port}}" inputmode="numeric" autocomplete="off" required>
+        </label>
+      </div>
+      <label>Username
+        <input type="text" name="username" value="{{.Email.Username}}" autocomplete="off" spellcheck="false">
+        <span class="hint">Leave empty if the server needs no sign-in.</span>
+      </label>
+      <label>Password
+        <input type="password" name="password" autocomplete="new-password" placeholder="{{if .Email.PasswordSet}}Saved. Leave blank to keep it{{end}}">
+      </label>
+      <label>Send from
+        <input type="text" name="from" value="{{.Email.From}}" placeholder="costblame@example.com" inputmode="email" autocomplete="off" spellcheck="false">
+        <span class="hint">Empty means the username.</span>
+      </label>
+      <label>Send to
+        <input type="text" name="to" value="{{.Email.To}}" placeholder="team@example.com, me@example.com" inputmode="email" autocomplete="off" spellcheck="false" required>
+        <span class="hint">Separate several addresses with commas.</span>
+      </label>
+      <label class="check"><input type="checkbox" name="no_tls" {{if .Email.NoTLS}}checked{{end}}>
+        <span>No encryption<span class="hint">Only for a mail relay on your own network.</span></span></label>
+      <button type="submit" class="btn-primary">Save &amp; send test email</button>
+    </form>
+    {{if .Email.Configured}}<form method="post" action="/admin/setup/email/disconnect" hx-boost="false"><button class="btn-link" type="submit">Turn off email</button></form>{{end}}
+    {{else}}<p class="muted">Ask an administrator to set this up.</p>{{end}}
+  </details>
+
+  <details class="source" {{if or (eq .Open "slack") (and (not .Open) .Slack.Configured)}}open{{end}}>
+    <summary><span class="source-title">Slack alerts</span>
+      {{if .Slack.Configured}}<span class="pill pill-done">On</span>{{else}}<span class="pill pill-neutral">Off</span>{{end}}</summary>
+    <p class="muted">Get alerts as messages in a channel.</p>
+    {{if .Slack.Locked}}<p class="muted">Set by your config file or environment.</p>
+    {{else if .CanEdit}}
+    <details class="more"><summary>How do I get a bot token?</summary>
+      <ol class="instructions">
+        <li>Go to <code>api.slack.com/apps</code> &gt; <strong>Create New App</strong> &gt; From scratch.</li>
+        <li><strong>OAuth &amp; Permissions</strong> &gt; add the <code>chat:write</code> bot scope &gt; <strong>Install to Workspace</strong>.</li>
+        <li>Copy the <strong>Bot User OAuth Token</strong> (starts with <code>xoxb-</code>) below, and invite the bot to your channel with <code>/invite @your-bot</code>.</li>
+      </ol>
+    </details>
+    <form method="post" action="/admin/setup/slack" class="stack narrow" hx-boost="false" data-busy="Sending test message…">
+      <label>Bot token
+        <input type="password" name="bot_token" autocomplete="new-password" placeholder="{{if .Slack.View.SecretSet.bot_token}}Saved. Leave blank to keep it{{else}}xoxb-…{{end}}">
+      </label>
+      <label>Channel
+        <input type="text" name="channel" value="{{.Slack.Channel}}" placeholder="#cloud-costs" autocomplete="off" required>
+      </label>
+      <details class="more" {{if .Slack.Buttons}}open{{end}}><summary>Answer alerts from Slack <span class="hint">{{if .Slack.Buttons}}(on){{else}}(optional){{end}}</span></summary>
+        <p class="muted">Adds <strong>Confirm cause</strong> and <strong>Not this one</strong> buttons to each alert. Anyone in the channel can use them, and costblame records who did.</p>
+        <ol class="instructions">
+          <li>In your Slack app, open <strong>Interactivity &amp; Shortcuts</strong>, turn it on, and paste this Request URL:
+            {{template "copyrow" (dict "ID" "slack-url" "Text" .Slack.ClickURL "Label" "Request URL")}}
+            {{if .Slack.URLWarning}}<span class="hint">{{.Slack.URLWarning}}</span>{{end}}</li>
+          <li>Under <strong>Basic Information</strong>, copy the <strong>Signing Secret</strong> into the box below.</li>
+        </ol>
+        <label>Signing secret
+          <input type="password" name="signing_secret" autocomplete="new-password" placeholder="{{if .Slack.View.SecretSet.signing_secret}}Saved. Leave blank to keep it{{end}}">
+        </label>
+      </details>
+      <button type="submit" class="btn-primary">Save &amp; send test message</button>
+    </form>
+    {{if .Slack.Configured}}<form method="post" action="/admin/setup/slack/disconnect" hx-boost="false"><button class="btn-link" type="submit">Turn off Slack</button></form>{{end}}
+    {{else}}<p class="muted">Ask an administrator to set this up.</p>{{end}}
+  </details>
+
+  <details class="source" {{if or (eq .Open "rules") (and (not .Open) .Live.AlertsOn)}}open{{end}}>
+    <summary><span class="source-title">What to alert on</span></summary>
+    <p class="muted">You always get an alert when costblame is confident which deploy caused a spike. These are the others.</p>
+    {{if .Rules.Locked}}<p class="muted">Set by your config file or environment.</p>
+    {{else if .CanEdit}}
+    <form method="post" action="/admin/setup/alerts" class="stack narrow" hx-boost="false">
+      <label class="check"><input type="checkbox" name="unexplained" {{if .Rules.Unexplained}}checked{{end}}>
+        <span>Spikes with no clear cause<span class="hint">More traffic, a change made by hand, or a stolen access key won't show up as a deploy.</span></span></label>
+      <label class="indent">Only if it costs at least this much extra a day, in dollars
+        <input type="text" name="min_extra_usd" value="{{.Rules.MinExtra}}" inputmode="decimal" autocomplete="off" required>
+      </label>
+      <label class="check"><input type="checkbox" name="spike_over" {{if .Rules.Over}}checked{{end}}>
+        <span>When a spike ends<span class="hint">Says what it cost in total, and whether spend really came back down.</span></span></label>
+      <label class="check"><input type="checkbox" name="check_failed" {{if .Rules.CheckFailed}}checked{{end}}>
+        <span>When costblame can't read your bill<span class="hint">For example, because the AWS key expired.</span></span></label>
+      <label class="check"><input type="checkbox" name="weekly" {{if .Rules.Weekly}}checked{{end}}>
+        <span>A summary every week<span class="hint">What last week cost, what went up, and where the month is heading. It comes on Tuesday, once Sunday's bill is complete.</span></span></label>
+      {{if not .Rules.URLLocked}}<label>Address of costblame <span class="hint">(optional; for links in alerts)</span>
+        <input type="text" name="public_url" value="{{.Rules.PublicURL}}" placeholder="https://costblame.example.com" inputmode="url" autocomplete="off" spellcheck="false">
+      </label>{{end}}
+      <button type="submit" class="btn-primary">Save</button>
+    </form>
+    {{else}}<p class="muted">Ask an administrator to change this.</p>{{end}}
+  </details>
+
+  <details class="source" id="ai" {{if or .Preview (eq .Open "llm") (and (not .Open) .LLM.Configured)}}open{{end}}>
+    <summary><span class="source-title">AI-written explanations</span>
+      {{if .LLM.Failing}}<span class="pill pill-need">Not working</span>{{else if .LLM.Configured}}<span class="pill pill-done">On</span>{{else}}<span class="pill pill-neutral">Off</span>{{end}}</summary>
+    <p class="muted">Optional. Everything works without it: finding spikes and scoring deploys never uses AI. Turn it on and alerts come with a short written explanation, and every spike page gets an <strong>Explain with AI</strong> button, also when no deploy explains the spike.</p>
+    {{if .LLM.Failing}}<div class="form-error" role="alert">{{.LLM.Failing}} Until this works, alerts use a fixed sentence.</div>{{end}}
+    {{if .LLM.Problem}}<div class="form-error" role="alert">{{.LLM.Problem}}</div>{{end}}
+    <details class="more"><summary>What is sent to the provider?</summary>
+      <p class="muted">For each explanation: the AWS service, what it cost, its cost tags and which kinds of usage in which region went up. If a deploy is a suspect, also the pull request's title, author and team, the repository, when it was deployed, up to five changed file names, and the reasons for the score. Never your code or your AWS keys. With Ollama on your own server, nothing leaves it.</p>
+    </details>
+    {{if .LLM.Locked}}<p class="muted">Set by your config file or environment.</p>
+    {{else if .CanEdit}}
+    <form method="post" action="/admin/setup/llm" class="stack narrow" hx-boost="false" data-busy="Asking the AI for a sample… (up to a minute)">
+      <label>Provider
+        <select name="provider">
+          <option value="anthropic" {{if eq .LLM.Provider "anthropic"}}selected{{end}}>Anthropic</option>
+          <option value="openai" {{if eq .LLM.Provider "openai"}}selected{{end}}>OpenAI or compatible</option>
+          <option value="ollama" {{if eq .LLM.Provider "ollama"}}selected{{end}}>Ollama (runs locally)</option>
+        </select>
+      </label>
+      <label>API key
+        <input type="password" name="api_key" autocomplete="new-password" placeholder="{{if .LLM.View.SecretSet.api_key}}Saved. Leave blank to keep it{{end}}">
+        <span class="hint">From console.anthropic.com or platform.openai.com. Not needed for Ollama.</span>
+      </label>
+      <label>Model <span class="hint">(optional)</span>
+        <input type="text" name="model" value="{{.LLM.Model}}" autocomplete="off" placeholder="Recommended model">
+        <span class="hint">Empty means {{.AIDefaults}}.</span>
+      </label>
+      <label>Server address <span class="hint">(only for Ollama on another machine, or an OpenAI-compatible server)</span>
+        <input type="text" name="base_url" value="{{.LLM.BaseURL}}" autocomplete="off" placeholder="http://localhost:11434/v1">
+      </label>
+      <button type="submit" class="btn-primary">Save &amp; show a sample</button>
+    </form>
+    {{if .Preview}}<blockquote class="sample"><span class="hint">Sample explanation</span>{{.Preview}}</blockquote>{{end}}
+    {{if .LLM.Configured}}<form method="post" action="/admin/setup/llm/disconnect" hx-boost="false"><button class="btn-link" type="submit">Turn off AI</button></form>{{end}}
+    {{else}}<p class="muted">Ask an administrator to set this up.</p>{{end}}
+  </details>
+
+  {{if .Recent}}
+  <details class="source" {{if not .Open}}open{{end}}>
+    <summary><span class="source-title">Recent alerts</span></summary>
+    <ul class="alert-log">
+      {{range .Recent}}<li>
+        <div><span>{{if .URL}}<a class="plain" href="{{.URL}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</span><time class="muted">{{ago .At}}</time></div>
+        <p>{{range .To}}<span class="pill pill-{{if eq .State "sent"}}done{{else if eq .State "skipped"}}pending{{else}}need{{end}}">{{.Name}} {{.Text}}</span>{{end}}</p>
+        {{range .To}}{{if .Error}}<p class="hint">{{.Name}}: {{.Error}}</p>{{end}}{{end}}
+      </li>{{end}}
+    </ul>
+  </details>
+  {{end}}
+
+  <div class="step-foot">
+    <a class="btn-link" href="{{if .Live.Complete}}/setup/done{{else}}/setup{{end}}">Back</a>
+    <a class="btn-primary btn-link-solid" href="/">Go to Home</a>
+  </div>
+</section>
+{{end}}

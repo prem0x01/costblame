@@ -1,0 +1,27 @@
+{{define "content"}}
+<h1>Create your administrator account</h1>
+<p class="muted">This account manages costblame and can add other users.</p>
+{{if .Error}}<div class="form-error" role="alert">{{.Error}}</div>{{end}}
+<form method="post" action="/setup-admin" class="stack">
+  <label>Setup token
+    <input type="password" name="setup_token" id="setup-token" autocomplete="off" spellcheck="false" required autofocus>
+    <span class="hint" id="token-help">Proves you run this server. It's printed in the log at startup, after <code>setup_token=</code>. With Docker Compose: <code>docker compose logs costblame | grep setup_token</code></span>
+    <span class="hint" id="token-filled" hidden>Filled in from your link.</span>
+  </label>
+  <label>Username
+    <input type="text" name="username" value="{{.Username}}" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    <span class="hint">3–64 characters: letters, digits, . _ @ + -</span>
+  </label>
+  <label><span>Display name <span class="optional">(optional)</span></span>
+    <input type="text" name="display_name" value="{{.DisplayName}}" autocomplete="name">
+  </label>
+  <label>Password
+    <input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+    <span class="hint">At least 12 characters.</span>
+  </label>
+  <label>Confirm password
+    <input type="password" name="confirm" autocomplete="new-password" minlength="12" maxlength="128" required>
+  </label>
+  <button type="submit" class="btn-primary">Create account &amp; continue</button>
+</form>
+{{end}}
